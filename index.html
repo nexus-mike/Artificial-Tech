@@ -25,46 +25,52 @@
     <canvas id="game" width="1280" height="720"></canvas>
 
     <aside id="panel">
+      <div class="radar-wrap">
+        <canvas id="minimap" width="232" height="148"></canvas>
+        <span>Radar</span>
+      </div>
       <h2 id="panel-title">Command seat</h2>
       <p id="objective-line" class="objective">Choose a mission.</p>
+      <div class="tabs">
+        <button type="button" class="tab active" data-tab="build">Build</button>
+        <button type="button" class="tab" data-tab="produce">Produce</button>
+        <button type="button" class="tab" data-tab="command">Command</button>
+      </div>
       <div class="actions">
-        <div class="menu-group">
-          <h3>Build</h3>
-          <button type="button" data-build="seat">Command seat <small>20 cells · 16 metals</small></button>
-          <button type="button" data-build="mast">Power mast <small>12 cells · 6 metals</small></button>
-          <button type="button" data-build="wall">Ceramic wall <small>8 metals</small></button>
-          <button type="button" data-build="gate">Holdfast gate <small>10 cells · 12 metals</small></button>
-          <button type="button" data-build="hall">Model Hall <small>16 cells · 12 metals</small></button>
-          <button type="button" data-build="yard">Yard <small>14 cells · 14 metals</small></button>
-          <button type="button" data-build="turret">Sentry turret <small>10 metals · 8 cells</small></button>
-          <button type="button" data-build="datacenter">Datacenter <small>Grade 2 · 10 cores · 12 metals</small></button>
-          <button type="button" data-build="fiber">Fiber spine <small>Grade 3 · 16 cores · 14 metals</small></button>
+        <div class="menu-group" data-panel="build">
+          <button type="button" data-build="seat"><b>Command seat</b><small>20 cells · 16 metals</small></button>
+          <button type="button" data-build="mast"><b>Power mast</b><small>12 cells · 6 metals</small></button>
+          <button type="button" data-build="wall"><b>Wall</b><small>8 metals</small></button>
+          <button type="button" data-build="gate"><b>Gate</b><small>10 cells · 12 metals</small></button>
+          <button type="button" data-build="hall"><b>Model Hall</b><small>16 cells · 12 metals</small></button>
+          <button type="button" data-build="yard"><b>Yard</b><small>14 cells · 14 metals</small></button>
+          <button type="button" data-build="turret"><b>Turret</b><small>10 metals · 8 cells</small></button>
+          <button type="button" data-build="datacenter"><b>Datacenter</b><small>10 cores · 12 metals</small></button>
+          <button type="button" data-build="fiber"><b>Fiber spine</b><small>16 cores · 14 metals</small></button>
         </div>
-        <div class="menu-group">
-          <h3>Produce</h3>
-          <button type="button" data-train="hauler">Hauler <small>10 cells · 6 metals</small></button>
-          <button type="button" data-train="ugv">Light UGV <small>12 cells · 10 metals</small></button>
-          <button type="button" data-train="line">Line vehicle <small>18 cells · 16 metals</small></button>
-          <button type="button" id="btn-sentry">Train Sentry <small>12 cells</small></button>
+        <div class="menu-group hidden" data-panel="produce">
+          <button type="button" data-train="hauler"><b>Hauler</b><small>10 cells · 6 metals</small></button>
+          <button type="button" data-train="ugv"><b>UGV</b><small>12 cells · 10 metals</small></button>
+          <button type="button" data-train="line"><b>Line</b><small>18 cells · 16 metals</small></button>
+          <button type="button" id="btn-sentry"><b>Sentry</b><small>12 cells</small></button>
         </div>
-        <div class="menu-group">
-          <h3>Command</h3>
-          <button type="button" id="btn-repair">Repair <small>4 metals</small></button>
-          <button type="button" id="btn-drill">Drill mountain <small>Deepcut only</small></button>
-          <button type="button" id="btn-gate">Seal gate</button>
-          <button type="button" id="btn-fire">Hold fire</button>
-          <button type="button" id="btn-army">Select army</button>
-          <button type="button" id="btn-seat1">Command seat 1</button>
-          <button type="button" id="btn-seat2">Command seat 2</button>
-          <button type="button" id="btn-seat3">Command seat 3</button>
-          <button type="button" id="btn-seat4">Command seat 4</button>
-          <button type="button" id="btn-fiber-share">Share fiber</button>
-          <button type="button" id="btn-menu">Mission menu</button>
+        <div class="menu-group hidden" data-panel="command">
+          <button type="button" id="btn-repair"><b>Repair</b><small>4 metals</small></button>
+          <button type="button" id="btn-drill"><b>Drill</b><small>Deepcut only</small></button>
+          <button type="button" id="btn-gate"><b>Seal gate</b></button>
+          <button type="button" id="btn-fire"><b>Hold fire</b></button>
+          <button type="button" id="btn-army"><b>Army</b></button>
+          <button type="button" id="btn-seat1"><b>Seat 1</b></button>
+          <button type="button" id="btn-seat2"><b>Seat 2</b></button>
+          <button type="button" id="btn-seat3"><b>Seat 3</b></button>
+          <button type="button" id="btn-seat4"><b>Seat 4</b></button>
+          <button type="button" id="btn-fiber-share"><b>Share fiber</b></button>
+          <button type="button" id="btn-menu"><b>Menu</b></button>
         </div>
       </div>
-      <p id="status-line">The machines do the work. You keep the seat.</p>
       <div id="selection" class="card">Nothing selected.</div>
-      <p class="hint">Click to select. Right-click or press H then click a cache to harvest. WASD or drag to pan. Click the gate to open or seal it.</p>
+      <p id="status-line">The machines do the work. You keep the seat.</p>
+      <p class="hint">Radar click pans. Right-click moves. Keys 1-4 switch human seats.</p>
     </aside>
 
     <div id="menu-screen">

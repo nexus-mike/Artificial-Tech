@@ -1370,6 +1370,37 @@
         drawDiamond(p.x, p.y, "rgba(224,162,74,0.35)");
       }
     }
+    drawMinimap();
+  }
+
+  function drawMinimap() {
+    const radar = document.getElementById("minimap");
+    if (!radar || !state || state.mode === "menu") return;
+    const rctx = radar.getContext("2d");
+    const w = radar.width;
+    const h = radar.height;
+    rctx.fillStyle = "#0a1014";
+    rctx.fillRect(0, 0, w, h);
+    const sx = w / MAP_W;
+    const sy = h / MAP_H;
+    for (let y = 0; y < MAP_H; y += 1) {
+      for (let x = 0; x < MAP_W; x += 1) {
+        const kind = state.tiles[y][x].kind;
+        rctx.fillStyle = kind === "river" || kind === "canal" ? "#245664" : kind === "bridge" ? "#8a7350" : kind === "mountain" ? "#5a564f" : "#343b32";
+        rctx.fillRect(x * sx, y * sy, Math.ceil(sx), Math.ceil(sy));
+      }
+    }
+    for (const b of state.buildings) {
+      rctx.fillStyle = b.owner === cmd() ? "#e0a24a" : isHostile(cmd(), b.owner) ? "#d45a4a" : "#d7e0b0";
+      rctx.fillRect(b.tx * sx, b.ty * sy, Math.max(2, sx * 1.4), Math.max(2, sy * 1.4));
+    }
+    for (const u of state.units) {
+      rctx.fillStyle = u.owner === cmd() ? "#f0e2c4" : isHostile(cmd(), u.owner) ? "#ff8a78" : "#d7e0b0";
+      rctx.fillRect(u.x * sx, u.y * sy, 2, 2);
+    }
+    const view = screenToIso(canvas.width / 2, canvas.height / 2);
+    rctx.strokeStyle = "#f0e2c4";
+    rctx.strokeRect((view.x - 6) * sx, (view.y - 6) * sy, 12 * sx, 12 * sy);
   }
 
   function drawBuilding(b) {
@@ -1465,6 +1496,12 @@
       ctx.fillStyle = !isHostile(cmd(), b.owner) ? "#7dce82" : "#d45a4a";
       ctx.fillRect(p.x - 14, p.y - height - 12, 28 * (b.hp / b.maxHp), 4);
     }
+    if (b.type !== "wall") {
+      ctx.fillStyle = "rgba(244,239,228,0.9)";
+      ctx.font = "10px sans-serif";
+      const label = b.type === "seat" ? "SEAT" : b.type === "hall" ? "HALL" : b.type === "yard" ? "YARD" : "";
+      if (label) ctx.fillText(label, p.x - 12, p.y + 18);
+    }
   }
 
   function shade(hex, amt) {
@@ -1479,7 +1516,7 @@
     const p = isoToScreen(u.x, u.y);
     const selected = state.selected.includes(u.id);
     const friendly = !isHostile(cmd(), u.owner);
-    const hull = friendly ? "#6d7368" : "#7a4a44";
+    const hull = friendly ? "#c5c0a8" : "#c46a5c";
     const accent = friendly ? "#e0a24a" : "#d45a4a";
     ctx.fillStyle = "#141614";
     ctx.fillRect(p.x - 16, p.y + 6, 32, 6);
@@ -1532,8 +1569,8 @@
     const gradeName = grade >= 3 ? "Fiber spine" : grade === 2 ? "Datacenter" : "GPU racks";
     document.getElementById("stock-grade").textContent = `${Math.max(1, grade)} · ${gradeName}`;
     document.getElementById("stock-gate").textContent = bag.gateOpen ? "Open" : "Sealed";
-    document.getElementById("btn-gate").textContent = bag.gateOpen ? "Seal gate" : "Open gate";
-    document.getElementById("btn-fire").textContent = bag.fire ? "Hold fire" : "Authorize fire";
+    document.getElementById("btn-gate").innerHTML = bag.gateOpen ? "<b>Seal gate</b>" : "<b>Open gate</b>";
+    document.getElementById("btn-fire").innerHTML = bag.fire ? "<b>Hold fire</b>" : "<b>Authorize fire</b>";
     document.getElementById("status-line").textContent = state.message;
     document.getElementById("mode-label").textContent = state.mode === "mission"
       ? `Mission ${state.missionId} · ${MISSIONS[state.missionId - 1].name}`
@@ -1557,10 +1594,10 @@
       const owner = (state.seatOrder || ["player"])[index];
       const btn = document.getElementById(id);
       btn.classList.toggle("hidden", state.mode !== "skirmish" || !owner || !isHuman(owner));
-      btn.textContent = owner === state.control ? `Commanding seat ${index + 1}` : `Command seat ${index + 1}`;
+      btn.innerHTML = owner === state.control ? `<b>Seat ${index + 1}</b><small>Active</small>` : `<b>Seat ${index + 1}</b><small>Switch</small>`;
     });
     document.getElementById("btn-fiber-share").classList.toggle("hidden", state.mode !== "skirmish" || !state.teams);
-    document.getElementById("btn-fiber-share").textContent = state.shareFiber ? "Fiber shared" : "Share fiber";
+    document.getElementById("btn-fiber-share").innerHTML = state.shareFiber ? "<b>Fiber shared</b>" : "<b>Share fiber</b>";
     document.getElementById("btn-gate").classList.toggle("hidden", state.mode === "mission" && !actionAllowed("gatebtn") && state.missionId < 2);
     document.getElementById("btn-fire").classList.toggle("hidden", state.mode === "mission" && state.missionId < 7);
     document.getElementById("btn-army").classList.toggle("hidden", state.mode === "mission" && state.missionId < 7);
@@ -1577,7 +1614,7 @@
   }
 
   function resize() {
-    canvas.width = Math.max(640, window.innerWidth - 300);
+    canvas.width = Math.max(640, window.innerWidth - 280);
     canvas.height = window.innerHeight;
   }
 
@@ -1719,6 +1756,24 @@
         state.buildMode = btn.getAttribute("data-build");
         state.message = `Place a ${state.buildMode} on free ground near the seat.`;
       });
+    });
+    document.querySelectorAll(".tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        document.querySelectorAll(".tab").forEach((item) => item.classList.toggle("active", item === tab));
+        document.querySelectorAll("[data-panel]").forEach((panel) => {
+          panel.classList.toggle("hidden", panel.getAttribute("data-panel") !== tab.getAttribute("data-tab"));
+        });
+      });
+    });
+    document.getElementById("minimap").addEventListener("click", (e) => {
+      if (!state || state.mode === "menu") return;
+      const radar = e.currentTarget;
+      const rect = radar.getBoundingClientRect();
+      const tx = ((e.clientX - rect.left) / rect.width) * MAP_W;
+      const ty = ((e.clientY - rect.top) / rect.height) * MAP_H;
+      const p = isoToScreen(tx, ty);
+      state.cam.x += canvas.width / 2 - p.x;
+      state.cam.y += canvas.height / 2 - p.y;
     });
     document.querySelectorAll("[data-train]").forEach((btn) => {
       btn.addEventListener("click", () => tryTrain(cmd(), btn.getAttribute("data-train")));
