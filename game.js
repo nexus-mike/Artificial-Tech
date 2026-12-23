@@ -1,6 +1,6 @@
 (() => {
-  const MAP_W = 36;
-  const MAP_H = 36;
+  const MAP_W = 48;
+  const MAP_H = 48;
   const TILE_W = 54;
   const TILE_H = 28;
   const canvas = document.getElementById("game");
@@ -12,6 +12,9 @@
     hall: { name: "Model Hall", hp: 220, w: 2, h: 2, color: "#3aa8b0", cells: 16, metals: 12 },
     bank: { name: "Cell Bank", hp: 180, w: 1, h: 1, color: "#d2b15a", cells: 8, metals: 8 },
     yardmetal: { name: "Metal Yard", hp: 180, w: 1, h: 1, color: "#b9a48a", cells: 8, metals: 8 },
+    vault: { name: "Core Vault", hp: 180, w: 1, h: 1, color: "#6aa7c9", cells: 8, metals: 8 },
+    datacenter: { name: "Datacenter", hp: 240, w: 2, h: 2, color: "#2f8f98", cells: 8, metals: 12, cores: 10 },
+    fiber: { name: "Fiber spine", hp: 160, w: 1, h: 1, color: "#4fd2d8", cells: 6, metals: 14, cores: 16 },
     yard: { name: "Yard", hp: 200, w: 2, h: 2, color: "#8d7a62", cells: 14, metals: 14 },
     wall: { name: "Wall", hp: 140, w: 1, h: 1, color: "#8b8680", cells: 0, metals: 8 },
     gate: { name: "Gate", hp: 180, w: 1, h: 1, color: "#d0923e", cells: 10, metals: 12 },
@@ -80,21 +83,51 @@
     return tx >= 0 && ty >= 0 && tx < MAP_W && ty < MAP_H;
   }
 
-  function makeMap() {
+  function makeMap(full = false) {
     const tiles = [];
     for (let y = 0; y < MAP_H; y += 1) {
       const row = [];
       for (let x = 0; x < MAP_W; x += 1) {
-        const river = Math.abs(x - y - 1) <= 1 && !(x > 15 && x < 21);
+        const riverBand = Math.abs(x - y - 1) <= 1 && x > 14 && x < 34 && y > 14 && y < 34;
+        const riverBridge = riverBand && x >= 20 && x <= 25;
+        const canalBand = full && (y === 22 || y === 23) && x >= 8 && x <= 40;
+        const canalBridge = canalBand && x >= 30 && x <= 32;
+        const mountain = full && x >= 28 && x <= 34 && y >= 28 && y <= 34;
         const dirt = (x * 13 + y * 7) % 11 === 0;
-        row.push({
-          kind: river ? "river" : dirt ? "dirt" : "ground",
-          walk: !river,
-        });
+        let kind = dirt ? "dirt" : "ground";
+        let walk = true;
+        if (mountain) {
+          kind = "mountain";
+          walk = false;
+        } else if (riverBridge || canalBridge) {
+          kind = "bridge";
+          walk = true;
+        } else if (riverBand) {
+          kind = "river";
+          walk = false;
+        } else if (canalBand) {
+          kind = "canal";
+          walk = false;
+        }
+        row.push({ kind, walk });
       }
       tiles.push(row);
     }
     return tiles;
+  }
+
+  function teamOf(owner) {
+    if (!state.teams) return owner;
+    if (owner === "player" || owner === "ally") return "team-a";
+    return "team-b";
+  }
+
+  function isHostile(a, b) {
+    return teamOf(a) !== teamOf(b);
+  }
+
+  function hostileOwners() {
+    return (state.seats || ["enemy"]).filter((owner) => isHostile("player", owner));
   }
 
   function occupy(building) {
@@ -172,6 +205,7 @@
     addBuilding(owner, "yard", ox + 2, oy + 6);
     addBuilding(owner, "bank", ox + 6, oy + 6);
     addBuilding(owner, "yardmetal", ox + 7, oy + 6);
+    addBuilding(owner, "vault", ox + 5, oy + 6);
     addBuilding(owner, "mast", ox + 2, oy + 2);
     addBuilding(owner, "turret", ox + 7, oy + 4);
 
@@ -196,9 +230,17 @@
       state.buildings = state.buildings.filter((b) => b.id !== wall.id);
     }
     addBuilding(owner, "gate", gatePos.tx, gatePos.ty);
+    const faction = ownerState(owner).faction || "wardens";
+    if (faction !== "wardens") {
+      for (const wall of state.buildings.filter((b) => b.owner === owner && (b.type === "wall" || b.type === "gate"))) {
+        wall.maxHp = faction === "deepcut" ? 90 : 100;
+        wall.hp = wall.maxHp;
+      }
+    }
 
     addUnit(owner, "hauler", ox + 4.4, oy + 5.4);
     addUnit(owner, "hauler", ox + 3.6, oy + 5.6);
+    addUnit(owner, "hauler", ox + 4.8, oy + 4.6);
     const ugv = addUnit(owner, "ugv", ox + 5.3, oy + 5.2);
     const line = addUnit(owner, "line", ox + 4.5, oy + 7.3);
     ugv.order = "hold";
@@ -221,8 +263,14 @@
       cam: { x: 640, y: 80 },
       selected: [],
       buildMode: "",
-      player: { cells: 48, metals: 44, gateOpen: true, fire: true, sentry: false, harvestedCells: 0, harvestedMetals: 0 },
-      enemy: { cells: 28, metals: 22, gateOpen: true, fire: true, think: 0, wave: 0 },
+      player: { cells: 48, metals: 44, cores: 8, gateOpen: true, fire: true, sentry: false, harvestedCells: 0, harvestedMetals: 0, harvestedCores: 0 },
+      enemy: { cells: 28, metals: 22, cores: 6, gateOpen: true, fire: true, think: 0, wave: 0, faction: "wardens" },
+      bags: {},
+      seats: ["enemy"],
+      teams: false,
+      faction: "wardens",
+      drill: null,
+      convoy: null,
       time: 0,
       over: "",
       mode: "skirmish",
@@ -244,28 +292,51 @@
     startSkirmish();
   }
 
-  function startSkirmish() {
+  function startSkirmish(setup = {}) {
     blankState("Raise the holdfast. Harvest, hold the gate, then break the enemy seat.");
     state.mode = "skirmish";
     state.missionId = 8;
+    state.tiles = makeMap(true);
+    state.occ = Array.from({ length: MAP_H }, () => Array(MAP_W).fill(0));
+    state.faction = setup.faction || "wardens";
+    state.player.faction = state.faction;
+    const seats = Number(setup.seats || 2);
+    state.teams = setup.teams === "2v2" && seats === 4;
+    state.seats = [];
+    const spots = [
+      ["player", 3, 34, "north"],
+      ["enemy", 35, 3, "south"],
+      ["enemy2", 35, 34, "north"],
+      [state.teams ? "ally" : "enemy3", 3, 3, "south"],
+    ];
+    for (let i = 0; i < seats; i += 1) {
+      const [owner, ox, oy, gate] = spots[i];
+      if (owner !== "player") state.seats.push(owner);
+      const bag = ownerState(owner);
+      bag.faction = owner === "player" ? state.faction : (i === 2 ? "deepcut" : i === 3 ? "signal" : "wardens");
+      placeFort(owner, ox, oy, gate);
+      if (bag.faction === "signal") {
+        addBuilding(owner, "datacenter", ox + 5, oy + 4);
+      }
+    }
+    if (state.enemy) state.bags.enemy = state.enemy;
 
-    placeFort("player", 3, 23, "north");
-    placeFort("enemy", 23, 3, "south");
-
-    addNode("cells", 14, 22, 48);
-    addNode("metals", 15, 19, 48);
-    addNode("cells", 18, 16, 56);
-    addNode("metals", 21, 18, 56);
-    addNode("cells", 22, 14, 48);
-    addNode("metals", 19, 13, 48);
-    addNode("cells", 8, 14, 40);
-    addNode("metals", 28, 20, 40);
+    addNode("cells", 16, 30, 48);
+    addNode("metals", 18, 28, 48);
+    addNode("cells", 24, 18, 56);
+    addNode("metals", 26, 16, 56);
+    addNode("cells", 30, 12, 48);
+    addNode("metals", 22, 10, 48);
+    addNode("cells", 10, 16, 40);
+    addNode("metals", 36, 24, 40);
+    addNode("cores", 20, 26, 36);
+    addNode("cores", 27, 20, 36);
 
     const seat = state.buildings.find((b) => b.owner === "player" && b.type === "seat");
     focusOn(seat.tx + 1, seat.ty + 1);
     const haulers = state.units.filter((u) => u.type === "hauler");
     haulers.forEach((hauler, index) => {
-      const prefer = index % 2 === 0 ? "cells" : "metals";
+      const prefer = index % 3 === 0 ? "cells" : index % 3 === 1 ? "metals" : "cores";
       const node = nearestNode(hauler, prefer) || nearestNode(hauler);
       if (node) issueHarvest(hauler, node);
     });
@@ -303,6 +374,15 @@
     list.querySelectorAll("[data-mission]").forEach((btn) => {
       btn.addEventListener("click", () => startMission(Number(btn.getAttribute("data-mission"))));
     });
+    const setup = document.getElementById("skirmish-setup");
+    if (setup) setup.classList.add("hidden");
+  }
+
+  function showSkirmishSetup() {
+    showMenu();
+    if (unlockedMission() < 8) return;
+    const setup = document.getElementById("skirmish-setup");
+    if (setup) setup.classList.remove("hidden");
   }
 
   function placeCore(withHall, withYard, withWalls) {
@@ -333,7 +413,7 @@
 
   function startMission(id) {
     if (id === 8) {
-      startSkirmish();
+      showSkirmishSetup();
       return;
     }
     const mission = MISSIONS.find((item) => item.id === id);
@@ -366,7 +446,7 @@
       state.player.metals = 8;
       const harvestHaulers = state.units.filter((u) => u.type === "hauler");
       harvestHaulers.forEach((hauler, index) => {
-        const prefer = index % 2 === 0 ? "cells" : "metals";
+        const prefer = index % 3 === 0 ? "cells" : index % 3 === 1 ? "metals" : "cores";
         const node = nearestNode(hauler, prefer) || nearestNode(hauler);
         if (node) issueHarvest(hauler, node);
       });
@@ -388,7 +468,7 @@
       addNode("metals", 15, 26, 40);
       const ridgeHaulers = state.units.filter((u) => u.type === "hauler");
       ridgeHaulers.forEach((hauler, index) => {
-        const prefer = index % 2 === 0 ? "cells" : "metals";
+        const prefer = index % 3 === 0 ? "cells" : index % 3 === 1 ? "metals" : "cores";
         const node = nearestNode(hauler, prefer) || nearestNode(hauler);
         if (node) issueHarvest(hauler, node);
       });
@@ -459,7 +539,7 @@
     const b = buildingAt(tx, ty);
     if (!b) return true;
     if (b.type === "gate") {
-      const open = b.owner === "player" ? state.player.gateOpen : state.enemy.gateOpen;
+      const open = ownerState(b.owner).gateOpen;
       if (ignoreGate) return true;
       if (open) return true;
       return false;
@@ -526,11 +606,16 @@
   }
 
   function ownerState(owner) {
-    return owner === "player" ? state.player : state.enemy;
+    if (owner === "player") return state.player;
+    if (!state.bags) state.bags = {};
+    if (!state.bags[owner]) {
+      state.bags[owner] = { cells: 28, metals: 22, cores: 6, gateOpen: true, fire: true, think: 0, wave: 0, faction: "wardens" };
+    }
+    return state.bags[owner];
   }
 
   function stockpileFor(owner, kind) {
-    const type = kind === "cells" ? "bank" : "yardmetal";
+    const type = kind === "cells" ? "bank" : kind === "cores" ? "vault" : "yardmetal";
     return state.buildings.find((b) => b.owner === owner && b.type === type);
   }
 
@@ -606,7 +691,7 @@
     let best = null;
     let bestD = range;
     for (const other of state.units) {
-      if (other.owner === unit.owner || other.hp <= 0) continue;
+      if (!isHostile(unit.owner, other.owner) || other.hp <= 0) continue;
       const d = dist(unit, other);
       if (d < bestD) {
         best = other;
@@ -614,7 +699,7 @@
       }
     }
     for (const b of state.buildings) {
-      if (b.owner === unit.owner || b.hp <= 0) continue;
+      if (!isHostile(unit.owner, b.owner) || b.hp <= 0) continue;
       const pos = targetPos(b);
       const d = dist(unit, pos);
       if (d < bestD) {
@@ -636,6 +721,9 @@
         if (unit.cargoKind === "metals") {
           bag.metals += unit.cargo;
           if (unit.owner === "player") bag.harvestedMetals += unit.cargo;
+        } else if (unit.cargoKind === "cores") {
+          bag.cores += unit.cargo;
+          if (unit.owner === "player") bag.harvestedCores += unit.cargo;
         } else {
           bag.cells += unit.cargo;
           if (unit.owner === "player") bag.harvestedCells += unit.cargo;
@@ -726,7 +814,7 @@
       if (dist(unit, pos) <= range) {
         unit.path = [];
         if (unit.cooldown <= 0) {
-          fireAt(unit, target, UNIT[unit.type].dmg);
+          fireAt(unit, target, UNIT[unit.type].dmg * gradeBonus(unit.owner));
           unit.cooldown = unit.type === "line" ? 0.7 : 0.5;
         }
       } else if (!unit.path.length) {
@@ -757,7 +845,7 @@
       let best = null;
       let bestD = state.player.sentry && turret.owner === "player" ? 6.6 : 5.6;
       for (const unit of state.units) {
-        if (unit.owner === turret.owner) continue;
+        if (!isHostile(turret.owner, unit.owner)) continue;
         const d = dist(from, unit);
         if (d < bestD) {
           best = unit;
@@ -765,21 +853,34 @@
         }
       }
       if (best) {
-        fireAt(from, best, 16);
+        fireAt(from, best, 16 * gradeBonus(turret.owner));
         turret.cooldown = 0.55;
       }
     }
   }
 
-  function canPay(owner, cells, metals) {
+  function canPay(owner, cells, metals, cores = 0) {
     const bag = ownerState(owner);
-    return bag.cells >= cells && bag.metals >= metals;
+    return bag.cells >= cells && bag.metals >= metals && (bag.cores || 0) >= cores;
   }
 
-  function pay(owner, cells, metals) {
+  function pay(owner, cells, metals, cores = 0) {
     const bag = ownerState(owner);
     bag.cells -= cells;
     bag.metals -= metals;
+    bag.cores = (bag.cores || 0) - cores;
+  }
+
+  function techGrade(owner) {
+    const has = (type) => state.buildings.some((b) => b.owner === owner && b.type === type);
+    if (has("fiber") && has("datacenter")) return 3;
+    if (has("datacenter")) return 2;
+    if (has("hall")) return 1;
+    return 0;
+  }
+
+  function gradeBonus(owner) {
+    return 1 + Math.max(0, techGrade(owner) - 1) * 0.18;
   }
 
   function tryTrain(owner, type) {
@@ -821,11 +922,19 @@
   function tryBuild(owner, type, tx, ty) {
     const spec = BUILD[type];
     if (!spec) return false;
-    if (owner === "player" && state.allowed && !state.allowed.includes(type)) {
+    if (owner === "player" && state.mode !== "skirmish" && state.allowed && !state.allowed.includes(type)) {
       state.message = "That building is not part of this lesson.";
       return false;
     }
-    if (!canPay(owner, spec.cells, spec.metals)) {
+    if (type === "datacenter" && !state.buildings.some((b) => b.owner === owner && b.type === "hall")) {
+      if (owner === "player") state.message = "Raise the Model Hall before a datacenter.";
+      return false;
+    }
+    if (type === "fiber" && !state.buildings.some((b) => b.owner === owner && b.type === "datacenter")) {
+      if (owner === "player") state.message = "Raise a datacenter before fiber.";
+      return false;
+    }
+    if (!canPay(owner, spec.cells, spec.metals, spec.cores || 0)) {
       if (owner === "player") state.message = "Not enough stockpile to build that.";
       return false;
     }
@@ -842,7 +951,7 @@
       if (owner === "player") state.message = "The command seat is already placed.";
       return false;
     }
-    pay(owner, spec.cells, spec.metals);
+    pay(owner, spec.cells, spec.metals, spec.cores || 0);
     addBuilding(owner, type, tx, ty);
     if (owner === "player") state.message = `${BUILD[type].name} raised.`;
     return true;
@@ -890,49 +999,110 @@
 
   function enemyThink(dt) {
     if (state.mode !== "skirmish") return;
-    const ai = state.enemy;
+    for (const owner of [...(state.seats || ["enemy"])]) {
+      thinkSeat(owner, dt);
+    }
+    updateConvoy(dt);
+    updateDrill(dt);
+  }
+
+  function thinkSeat(owner, dt) {
+    const ai = ownerState(owner);
     ai.think -= dt;
     if (ai.think > 0) return;
     ai.think = 1.4;
-    const enemySeat = state.buildings.find((b) => b.owner === "enemy" && b.type === "seat");
+    const enemySeat = state.buildings.find((b) => b.owner === owner && b.type === "seat");
     if (!enemySeat) return;
 
-    for (const hauler of livingUnits("enemy").filter((u) => u.type === "hauler")) {
+    for (const hauler of livingUnits(owner).filter((u) => u.type === "hauler")) {
       if (hauler.order === "idle") {
         const node = nearestNode(hauler);
         if (node) issueHarvest(hauler, node);
       }
     }
-    state.enemy.gateOpen = true;
+    ai.gateOpen = true;
 
     if (ai.metals >= 8 && Math.random() < 0.35) {
-      const seat = state.buildings.find((b) => b.owner === "enemy" && b.type === "seat");
+      const seat = state.buildings.find((b) => b.owner === owner && b.type === "seat");
       if (seat) {
         const tx = seat.tx + Math.floor(Math.random() * 9) - 3;
         const ty = seat.ty + 6 + Math.floor(Math.random() * 3);
-        tryBuild("enemy", "wall", tx, ty);
+        tryBuild(owner, "wall", tx, ty);
       }
     }
 
-    if (livingUnits("enemy").filter((u) => u.type !== "hauler").length < 4) {
-      if (canPay("enemy", 18, 16)) tryTrain("enemy", "line");
-      else if (canPay("enemy", 12, 10)) tryTrain("enemy", "ugv");
+    if (livingUnits(owner).filter((u) => u.type !== "hauler").length < 4) {
+      if (canPay(owner, 18, 16)) tryTrain(owner, "line");
+      else if (canPay(owner, 12, 10)) tryTrain(owner, "ugv");
     }
-    if (livingUnits("enemy").filter((u) => u.type === "hauler").length < 2 && canPay("enemy", 10, 6)) {
-      tryTrain("enemy", "hauler");
+    if (livingUnits(owner).filter((u) => u.type === "hauler").length < 3 && canPay(owner, 10, 6)) {
+      tryTrain(owner, "hauler");
+    }
+    if (techGrade(owner) < 2 && canPay(owner, 8, 12, 10)) {
+      const hall = state.buildings.find((b) => b.owner === owner && b.type === "hall");
+      if (hall) tryBuild(owner, "datacenter", hall.tx - 3, hall.ty + 3);
+    }
+    if (techGrade(owner) === 2 && canPay(owner, 6, 14, 16)) {
+      const dc = state.buildings.find((b) => b.owner === owner && b.type === "datacenter");
+      if (dc) tryBuild(owner, "fiber", dc.tx, dc.ty + 2);
     }
 
     ai.wave += 1;
     if (state.time > 55 && ai.wave % 12 === 0) {
       ai.gateOpen = true;
-      const playerSeat = state.buildings.find((b) => b.owner === "player" && b.type === "seat");
-      const fighters = livingUnits("enemy").filter((u) => u.type !== "hauler");
-      if (playerSeat) {
+      const targetSeat = state.buildings.find((b) => isHostile(owner, b.owner) && b.type === "seat");
+      const fighters = livingUnits(owner).filter((u) => u.type !== "hauler");
+      if (targetSeat) {
         for (const unit of fighters.slice(1)) {
-          issueAttack(unit, playerSeat);
+          issueAttack(unit, targetSeat);
         }
       }
     }
+  }
+
+  function updateConvoy(dt) {
+    if (!state.teams) return;
+    const playerSeat = state.buildings.find((b) => b.owner === "player" && b.type === "seat");
+    const allySeat = state.buildings.find((b) => b.owner === "ally" && b.type === "seat");
+    if (!playerSeat || !allySeat || !state.player.gateOpen || !ownerState("ally").gateOpen) return;
+    state.convoy = (state.convoy || 0) + dt;
+    if (state.convoy < 8) return;
+    state.convoy = 0;
+    state.player.cells += 4;
+    state.player.metals += 3;
+    ownerState("ally").cells += 4;
+    ownerState("ally").metals += 3;
+    if (!state.drill) state.message = "Relay convoy arrived. Both allied seats gained stockpile.";
+  }
+
+  function updateDrill(dt) {
+    if (!state.drill) return;
+    state.drill.time -= dt;
+    if (state.drill.time > 0) return;
+    const { tx, ty, exitX, exitY } = state.drill;
+    for (const [x, y] of [[tx, ty], [exitX, exitY]]) {
+      if (inMap(x, y)) {
+        state.tiles[y][x].kind = "tunnel";
+        state.tiles[y][x].walk = true;
+      }
+    }
+    state.message = "Deepcut tunnel opened.";
+    state.drill = null;
+  }
+
+  function tryDrill() {
+    if (state.faction !== "deepcut") {
+      state.message = "Only Deepcut can drill mountain tunnels.";
+      return false;
+    }
+    const mountain = state.tiles.flatMap((row, y) => row.map((tile, x) => ({ tile, x, y }))).find((item) => item.tile.kind === "mountain");
+    if (!mountain) {
+      state.message = "No mountain left to drill.";
+      return false;
+    }
+    state.drill = { tx: mountain.x, ty: mountain.y, exitX: Math.min(MAP_W - 2, mountain.x + 8), exitY: mountain.y, time: 8 };
+    state.message = "Deepcut bore started. The tunnel will open shortly.";
+    return true;
   }
 
   function checkEnd() {
@@ -945,17 +1115,17 @@
       }
       return;
     }
-    const enemySeat = state.buildings.find((b) => b.owner === "enemy" && b.type === "seat");
-    const enemyUnits = livingUnits("enemy").length;
+    const enemySeats = state.buildings.filter((b) => b.type === "seat" && isHostile("player", b.owner));
+    const enemyUnits = state.units.filter((u) => isHostile("player", u.owner)).length;
     if (!playerSeat) {
       state.over = "lose";
       showEnd("Seat lost", "The command seat went dark. The holdfast cannot stand.");
-    } else if (!enemySeat && enemyUnits === 0) {
+    } else if (enemySeats.length === 0 && enemyUnits === 0) {
       state.over = "win";
       markMissionDone(8);
       showEnd("Holdfast kept", "Every enemy unit and the enemy command seat are gone.");
-    } else if (!enemySeat && enemyUnits > 0) {
-      state.message = `Enemy seat down. ${enemyUnits} enemy units still remain.`;
+    } else if (enemySeats.length === 0 && enemyUnits > 0) {
+      state.message = `Enemy seats down. ${enemyUnits} enemy units still remain.`;
     }
   }
 
@@ -1037,22 +1207,22 @@
       for (let x = 0; x < MAP_W; x += 1) {
         const p = isoToScreen(x, y);
         const tile = state.tiles[y][x];
-        let fill = tile.kind === "river" ? "#2b5d6a" : tile.kind === "dirt" ? "#4a4638" : "#3d4a38";
+        let fill = tile.kind === "river" || tile.kind === "canal" ? "#2b5d6a" : tile.kind === "bridge" ? "#8a7350" : tile.kind === "tunnel" ? "#c4a46a" : tile.kind === "mountain" ? "#5c5852" : tile.kind === "dirt" ? "#4a4638" : "#3d4a38";
       ctx.lineWidth = 1;
-        if ((x + y) % 2 === 0 && tile.kind !== "river") fill = tile.kind === "dirt" ? "#524c3c" : "#445240";
+        if ((x + y) % 2 === 0 && tile.kind !== "river" && tile.kind !== "canal" && tile.kind !== "bridge") fill = tile.kind === "mountain" ? "#6a6560" : tile.kind === "dirt" ? "#524c3c" : "#445240";
         drawDiamond(p.x, p.y, fill, "rgba(0,0,0,0.12)");
       }
     }
 
     for (const node of state.nodes) {
       const p = isoToScreen(node.tx + 0.5, node.ty + 0.5);
-      ctx.fillStyle = node.kind === "cells" ? "#e0c15a" : "#c4b49a";
+      ctx.fillStyle = node.kind === "cells" ? "#e0c15a" : node.kind === "cores" ? "#9ad7ff" : "#c4b49a";
       ctx.beginPath();
       ctx.arc(p.x, p.y + 8, 8, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = "#f4efe4";
       ctx.font = "11px sans-serif";
-      ctx.fillText(node.kind === "cells" ? "CELL" : "METAL", p.x - 14, p.y - 4);
+      ctx.fillText(node.kind === "cells" ? "CELL" : node.kind === "cores" ? "CORE" : "METAL", p.x - 14, p.y - 4);
     }
 
     const drawables = [
@@ -1100,23 +1270,26 @@
       height = 26;
       top = "#7fe0e4";
     }
-    if (b.owner === "enemy") {
+    if (isHostile("player", b.owner)) {
       color = shade(color, -18);
       top = "#c9b0a8";
+    } else if (b.owner === "ally") {
+      top = "#d7e0b0";
     }
     if (b.type === "gate") {
-      const open = b.owner === "player" ? state.player.gateOpen : state.enemy.gateOpen;
+      const open = ownerState(b.owner).gateOpen;
       top = open ? "#f0c27a" : "#8a6230";
       height = open ? 10 : 24;
     }
     drawBlock(b.tx, b.ty, spec.w, spec.h, height, color, selected ? "#fff3d0" : top);
     const p = isoToScreen(b.tx + spec.w / 2, b.ty + spec.h / 2);
-    if (b.type === "hall") {
+    if (b.type === "hall" || b.type === "datacenter" || b.type === "fiber") {
+      const grade = techGrade(b.owner);
       ctx.fillStyle = "#4fd2d8";
-      ctx.fillRect(p.x - 8, p.y - height - 18, 16, 4);
+      ctx.fillRect(p.x - 10, p.y - height - 18, 6 * Math.max(1, grade), 4);
       ctx.fillStyle = "#d7ffff";
       ctx.font = "10px sans-serif";
-      ctx.fillText("G1", p.x - 7, p.y - height - 22);
+      ctx.fillText(`G${Math.max(1, grade)}`, p.x - 7, p.y - height - 22);
     }
     if (b.hp < b.maxHp) {
       ctx.fillStyle = "#222";
@@ -1137,13 +1310,14 @@
   function drawUnit(u) {
     const p = isoToScreen(u.x, u.y);
     const selected = state.selected.includes(u.id);
-    ctx.fillStyle = u.owner === "player" ? "#d7c4a3" : "#c46a5c";
-    if (u.type === "hauler") ctx.fillStyle = u.owner === "player" ? "#c2b08a" : "#b56a60";
-    if (u.type === "line") ctx.fillStyle = u.owner === "player" ? "#8f9aa0" : "#a85a52";
+    const friendly = !isHostile("player", u.owner);
+    ctx.fillStyle = friendly ? "#d7c4a3" : "#c46a5c";
+    if (u.type === "hauler") ctx.fillStyle = friendly ? "#c2b08a" : "#b56a60";
+    if (u.type === "line") ctx.fillStyle = friendly ? "#8f9aa0" : "#a85a52";
     ctx.beginPath();
     ctx.ellipse(p.x, p.y + 6, u.type === "line" ? 14 : 11, 7, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = u.owner === "player" ? "#e0a24a" : "#d45a4a";
+    ctx.fillStyle = friendly ? "#e0a24a" : "#d45a4a";
     ctx.fillRect(p.x - 4, p.y - 8, 8, 10);
     ctx.fillStyle = "#f4efe4";
     ctx.font = "11px sans-serif";
@@ -1170,14 +1344,17 @@
     if (!state || state.mode === "menu") return;
     document.getElementById("stock-cells").textContent = String(Math.floor(state.player.cells));
     document.getElementById("stock-metals").textContent = String(Math.floor(state.player.metals));
-    document.getElementById("stock-grade").textContent = state.player.sentry ? "1 · Sentry live" : "1 · GPU racks";
+    document.getElementById("stock-cores").textContent = String(Math.floor(state.player.cores || 0));
+    const grade = techGrade("player");
+    const gradeName = grade >= 3 ? "Fiber spine" : grade === 2 ? "Datacenter" : "GPU racks";
+    document.getElementById("stock-grade").textContent = `${Math.max(1, grade)} · ${gradeName}`;
     document.getElementById("stock-gate").textContent = state.player.gateOpen ? "Open" : "Sealed";
     document.getElementById("btn-gate").textContent = state.player.gateOpen ? "Seal gate" : "Open gate";
     document.getElementById("btn-fire").textContent = state.player.fire ? "Hold fire" : "Authorize fire";
     document.getElementById("status-line").textContent = state.message;
     document.getElementById("mode-label").textContent = state.mode === "mission"
       ? `Mission ${state.missionId} · ${MISSIONS[state.missionId - 1].name}`
-      : "Holdfast Wardens · skirmish";
+      : `${state.faction || "wardens"} · ${state.teams ? "2v2" : "skirmish"}`;
     if (state.mode === "mission") {
       document.getElementById("objective-line").textContent = MISSIONS[state.missionId - 1].brief;
     } else {
@@ -1192,6 +1369,7 @@
     });
     document.getElementById("btn-repair").classList.toggle("hidden", !actionAllowed("repair"));
     document.getElementById("btn-sentry").classList.toggle("hidden", !actionAllowed("sentry"));
+    document.getElementById("btn-drill").classList.toggle("hidden", state.mode !== "skirmish" || state.faction !== "deepcut");
     document.getElementById("btn-gate").classList.toggle("hidden", state.mode === "mission" && !actionAllowed("gatebtn") && state.missionId < 2);
     document.getElementById("btn-fire").classList.toggle("hidden", state.mode === "mission" && state.missionId < 7);
     document.getElementById("btn-army").classList.toggle("hidden", state.mode === "mission" && state.missionId < 7);
@@ -1280,7 +1458,7 @@
       state.message = "Haulers rolling to harvest.";
       return;
     }
-    if ((hit.unit && hit.unit.owner === "enemy") || (hit.building && hit.building.owner === "enemy")) {
+    if ((hit.unit && isHostile("player", hit.unit.owner)) || (hit.building && isHostile("player", hit.building.owner))) {
       const target = hit.unit || hit.building;
       for (const unit of selectedUnits) issueAttack(unit, target);
       return;
@@ -1334,7 +1512,7 @@
       const selectedUnits = state.selected.map(findTarget).filter((t) => t && t.x != null && t.owner === "player");
       if (hit.node) {
         for (const unit of selectedUnits.filter((u) => u.type === "hauler")) issueHarvest(unit, hit.node);
-      } else if ((hit.unit && hit.unit.owner === "enemy") || (hit.building && hit.building.owner === "enemy")) {
+      } else if ((hit.unit && isHostile("player", hit.unit.owner)) || (hit.building && isHostile("player", hit.building.owner))) {
         for (const unit of selectedUnits) issueAttack(unit, hit.unit || hit.building);
       } else if (hit.iso) {
         for (const unit of selectedUnits) issueMove(unit, hit.iso.x, hit.iso.y);
@@ -1362,6 +1540,14 @@
       state.message = "Army selected. Click ground to move, or an enemy to attack.";
     });
     document.getElementById("btn-repair").addEventListener("click", tryRepair);
+    document.getElementById("btn-drill").addEventListener("click", tryDrill);
+    document.getElementById("btn-start-skirmish").addEventListener("click", () => {
+      startSkirmish({
+        faction: document.getElementById("setup-faction").value,
+        seats: document.getElementById("setup-seats").value,
+        teams: document.getElementById("setup-teams").value,
+      });
+    });
     document.getElementById("btn-sentry").addEventListener("click", trySentry);
     document.getElementById("btn-menu").addEventListener("click", showMenu);
     document.getElementById("btn-end-menu").addEventListener("click", showMenu);
@@ -1379,6 +1565,7 @@
     newGame,
     startMission,
     startSkirmish,
+    tryDrill,
     showMenu,
     tryTrain,
     tryBuild,

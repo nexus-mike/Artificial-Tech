@@ -72,6 +72,7 @@ html, body {
 
 .stock.cells b { color: #f0d27a; }
 .stock.metals b { color: var(--metal); }
+.stock.cores b { color: #9ad7ff; }
 .stock.grade b { color: var(--cyan); }
 .stock.gate b { color: var(--amber); }
 
@@ -134,7 +135,7 @@ button {
   border: 1px solid #5a4a32;
   background: #2a241c;
   color: var(--text);
-  padding: 8px 10px;
+  padding: 6px 8px;
   text-align: left;
   cursor: pointer;
 }
@@ -179,6 +180,26 @@ button small { display: block; }
 #mission-list button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+#skirmish-setup {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+#skirmish-setup label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+#skirmish-setup select {
+  background: #161c21;
+  color: var(--text);
+  border: 1px solid var(--line);
+  padding: 6px;
 }
 
 button.locked { opacity: 0.45; }

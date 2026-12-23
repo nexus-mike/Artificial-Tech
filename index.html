@@ -16,6 +16,7 @@
       <div class="stocks">
         <div class="stock cells"><em>Power cells</em><b id="stock-cells">0</b></div>
         <div class="stock metals"><em>Rare metals</em><b id="stock-metals">0</b></div>
+        <div class="stock cores"><em>Model cores</em><b id="stock-cores">0</b></div>
         <div class="stock grade"><em>Tech grade</em><b id="stock-grade">1 · GPU racks</b></div>
         <div class="stock gate"><em>Gate</em><b id="stock-gate">Open</b></div>
       </div>
@@ -34,8 +35,11 @@
         <button type="button" data-build="hall">Model Hall <small>16 cells · 12 metals</small></button>
         <button type="button" data-build="yard">Yard <small>14 cells · 14 metals</small></button>
         <button type="button" data-build="turret">Turret <small>10 metals · 8 cells</small></button>
+        <button type="button" data-build="datacenter">Datacenter <small>Grade 2 · 10 cores · 12 metals</small></button>
+        <button type="button" data-build="fiber">Fiber spine <small>Grade 3 · 16 cores · 14 metals</small></button>
         <button type="button" id="btn-repair">Repair <small>4 metals</small></button>
         <button type="button" id="btn-sentry">Train Sentry <small>12 cells</small></button>
+        <button type="button" id="btn-drill">Drill mountain <small>Deepcut only</small></button>
         <button type="button" id="btn-gate">Seal gate</button>
         <button type="button" id="btn-fire">Hold fire</button>
         <button type="button" id="btn-army">Select army</button>
@@ -54,6 +58,29 @@
         <h1>HOLDFAST</h1>
         <p>The machines do the work. You keep the seat. Campaign teaches building first, then fight.</p>
         <div id="mission-list"></div>
+        <div id="skirmish-setup" class="hidden">
+          <label>Faction
+            <select id="setup-faction">
+              <option value="wardens">Holdfast Wardens</option>
+              <option value="deepcut">Deepcut</option>
+              <option value="signal">Signal Compact</option>
+            </select>
+          </label>
+          <label>Seats
+            <select id="setup-seats">
+              <option value="2">2 seats</option>
+              <option value="3">3 seats</option>
+              <option value="4">4 seats</option>
+            </select>
+          </label>
+          <label>Teams
+            <select id="setup-teams">
+              <option value="ffa">Free for all</option>
+              <option value="2v2">2v2</option>
+            </select>
+          </label>
+          <button type="button" id="btn-start-skirmish">Start skirmish</button>
+        </div>
       </div>
     </div>
 

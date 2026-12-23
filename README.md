@@ -36,4 +36,4 @@ Start from the mission menu. Missions unlock in order:
 - **Win**: destroy every enemy unit and the enemy command seat.
 - **Lose**: your command seat falls.
 
-Power cells and rare metals pay for walls, turrets, and units. The Model Hall shows Grade 1 GPU racks.
+Power cells, rare metals, and model cores pay for walls, turrets, units, and tech. Grade 1 is the Model Hall GPU racks. A datacenter raises Grade 2. A fiber spine raises Grade 3. Higher grades make fire sharper.
