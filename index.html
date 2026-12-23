@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HOLDFAST — First Slice</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <header id="topbar">
+      <div class="brand">
+        <strong>HOLDFAST</strong>
+        <span>Holdfast Wardens · first slice</span>
+      </div>
+      <div class="stocks">
+        <div class="stock cells"><em>Power cells</em><b id="stock-cells">0</b></div>
+        <div class="stock metals"><em>Rare metals</em><b id="stock-metals">0</b></div>
+        <div class="stock grade"><em>Tech grade</em><b id="stock-grade">1 · GPU racks</b></div>
+        <div class="stock gate"><em>Gate</em><b id="stock-gate">Open</b></div>
+      </div>
+    </header>
+
+    <canvas id="game" width="1280" height="720"></canvas>
+
+    <aside id="panel">
+      <h2>Command seat</h2>
+      <p id="status-line">The machines do the work. You keep the seat.</p>
+      <div id="selection" class="card">Nothing selected.</div>
+      <div class="actions">
+        <button type="button" data-build="wall">Wall <small>8 metals</small></button>
+        <button type="button" data-build="turret">Turret <small>10 metals · 8 cells</small></button>
+        <button type="button" id="btn-gate">Seal gate</button>
+        <button type="button" id="btn-fire">Hold fire</button>
+        <button type="button" id="btn-army">Select army</button>
+        <button type="button" data-train="hauler">Hauler <small>10 cells · 6 metals</small></button>
+        <button type="button" data-train="ugv">Light UGV <small>12 cells · 10 metals</small></button>
+        <button type="button" data-train="line">Line vehicle <small>18 cells · 16 metals</small></button>
+      </div>
+      <p class="hint">Click to select. Right-click or press H then click a cache to harvest. WASD or drag to pan. Click the gate to open or seal it.</p>
+    </aside>
+
+    <div id="end-screen" class="hidden">
+      <div class="end-card">
+        <h2 id="end-title">Match over</h2>
+        <p id="end-body"></p>
+        <button type="button" id="btn-restart">Play again</button>
+      </div>
+    </div>
+  </div>
+  <script src="game.js"></script>
+</body>
+</html>

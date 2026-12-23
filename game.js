@@ -1,0 +1,1047 @@
+(() => {
+  const MAP_W = 36;
+  const MAP_H = 36;
+  const TILE_W = 54;
+  const TILE_H = 28;
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+
+  const BUILD = {
+    seat: { name: "Command seat", hp: 640, w: 2, h: 2, color: "#c9843a" },
+    mast: { name: "Power mast", hp: 160, w: 1, h: 1, color: "#b08958" },
+    hall: { name: "Model Hall", hp: 220, w: 2, h: 2, color: "#3aa8b0" },
+    bank: { name: "Cell Bank", hp: 180, w: 1, h: 1, color: "#d2b15a" },
+    yardmetal: { name: "Metal Yard", hp: 180, w: 1, h: 1, color: "#b9a48a" },
+    yard: { name: "Yard", hp: 200, w: 2, h: 2, color: "#8d7a62" },
+    wall: { name: "Wall", hp: 140, w: 1, h: 1, color: "#8b8680" },
+    gate: { name: "Gate", hp: 180, w: 1, h: 1, color: "#d0923e" },
+    turret: { name: "Turret", hp: 120, w: 1, h: 1, color: "#6f7d86" },
+  };
+
+  const UNIT = {
+    hauler: { name: "Hauler", hp: 70, speed: 2.4, range: 0, dmg: 0, costCells: 10, costMetals: 6 },
+    ugv: { name: "Light UGV", hp: 110, speed: 3.1, range: 3.4, dmg: 14, costCells: 12, costMetals: 10 },
+    line: { name: "Line vehicle", hp: 190, speed: 2.3, range: 4.2, dmg: 24, costCells: 18, costMetals: 16 },
+  };
+
+  const keys = new Set();
+  let nextId = 1;
+  let state = null;
+  let lastTs = 0;
+  let dragging = false;
+  let dragStart = null;
+  let mouse = { x: 0, y: 0 };
+
+  function uid() {
+    nextId += 1;
+    return nextId;
+  }
+
+  function clamp(v, a, b) {
+    return Math.max(a, Math.min(b, v));
+  }
+
+  function dist(a, b) {
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  }
+
+  function tileCenter(tx, ty) {
+    return { x: tx + 0.5, y: ty + 0.5 };
+  }
+
+  function isoToScreen(x, y) {
+    return {
+      x: (x - y) * (TILE_W / 2) + state.cam.x,
+      y: (x + y) * (TILE_H / 2) + state.cam.y,
+    };
+  }
+
+  function screenToIso(sx, sy) {
+    const x = sx - state.cam.x;
+    const y = sy - state.cam.y;
+    return {
+      x: (x / (TILE_W / 2) + y / (TILE_H / 2)) / 2,
+      y: (y / (TILE_H / 2) - x / (TILE_W / 2)) / 2,
+    };
+  }
+
+  function inMap(tx, ty) {
+    return tx >= 0 && ty >= 0 && tx < MAP_W && ty < MAP_H;
+  }
+
+  function makeMap() {
+    const tiles = [];
+    for (let y = 0; y < MAP_H; y += 1) {
+      const row = [];
+      for (let x = 0; x < MAP_W; x += 1) {
+        const river = Math.abs(x - y - 1) <= 1 && !(x > 15 && x < 21);
+        const dirt = (x * 13 + y * 7) % 11 === 0;
+        row.push({
+          kind: river ? "river" : dirt ? "dirt" : "ground",
+          walk: !river,
+        });
+      }
+      tiles.push(row);
+    }
+    return tiles;
+  }
+
+  function occupy(building) {
+    const spec = BUILD[building.type];
+    for (let y = building.ty; y < building.ty + spec.h; y += 1) {
+      for (let x = building.tx; x < building.tx + spec.w; x += 1) {
+        if (inMap(x, y)) state.occ[y][x] = building.id;
+      }
+    }
+  }
+
+  function clearOccupy(building) {
+    const spec = BUILD[building.type];
+    for (let y = building.ty; y < building.ty + spec.h; y += 1) {
+      for (let x = building.tx; x < building.tx + spec.w; x += 1) {
+        if (inMap(x, y) && state.occ[y][x] === building.id) state.occ[y][x] = 0;
+      }
+    }
+  }
+
+  function addBuilding(owner, type, tx, ty) {
+    const spec = BUILD[type];
+    const building = {
+      id: uid(),
+      owner,
+      type,
+      tx,
+      ty,
+      hp: spec.hp,
+      maxHp: spec.hp,
+      cooldown: 0,
+    };
+    state.buildings.push(building);
+    occupy(building);
+    return building;
+  }
+
+  function addUnit(owner, type, x, y) {
+    const spec = UNIT[type];
+    const unit = {
+      id: uid(),
+      owner,
+      type,
+      x,
+      y,
+      hp: spec.hp,
+      maxHp: spec.hp,
+      path: [],
+      order: "idle",
+      targetId: 0,
+      harvestId: 0,
+      cargo: 0,
+      cargoKind: "",
+      cooldown: 0,
+    };
+    state.units.push(unit);
+    return unit;
+  }
+
+  function addNode(kind, tx, ty, amount) {
+    state.nodes.push({
+      id: uid(),
+      kind,
+      tx,
+      ty,
+      amount,
+      max: amount,
+    });
+  }
+
+  function placeFort(owner, ox, oy, gateSide) {
+    const size = 10;
+    addBuilding(owner, "seat", ox + 2, oy + 3);
+    addBuilding(owner, "hall", ox + 6, oy + 2);
+    addBuilding(owner, "yard", ox + 2, oy + 6);
+    addBuilding(owner, "bank", ox + 6, oy + 6);
+    addBuilding(owner, "yardmetal", ox + 7, oy + 6);
+    addBuilding(owner, "mast", ox + 2, oy + 2);
+    addBuilding(owner, "turret", ox + 7, oy + 4);
+
+    for (let i = 0; i < size; i += 1) {
+      for (const [tx, ty] of [
+        [ox + i, oy],
+        [ox + i, oy + size - 1],
+        [ox, oy + i],
+        [ox + size - 1, oy + i],
+      ]) {
+        const exists = state.buildings.some((b) => b.tx === tx && b.ty === ty);
+        if (!exists) addBuilding(owner, "wall", tx, ty);
+      }
+    }
+
+    const gatePos = gateSide === "north"
+      ? { tx: ox + 4, ty: oy }
+      : { tx: ox + 4, ty: oy + size - 1 };
+    const wall = state.buildings.find((b) => b.tx === gatePos.tx && b.ty === gatePos.ty && b.type === "wall");
+    if (wall) {
+      clearOccupy(wall);
+      state.buildings = state.buildings.filter((b) => b.id !== wall.id);
+    }
+    addBuilding(owner, "gate", gatePos.tx, gatePos.ty);
+
+    addUnit(owner, "hauler", ox + 4.4, oy + 5.4);
+    addUnit(owner, "hauler", ox + 3.6, oy + 5.6);
+    const ugv = addUnit(owner, "ugv", ox + 5.3, oy + 5.2);
+    const line = addUnit(owner, "line", ox + 4.5, oy + 7.3);
+    ugv.order = "hold";
+    line.order = "hold";
+    if (owner === "player") {
+      const line2 = addUnit(owner, "line", ox + 5.5, oy + 7.4);
+      line2.order = "hold";
+    }
+  }
+
+  function newGame() {
+    nextId = 1;
+    state = {
+      tiles: makeMap(),
+      occ: Array.from({ length: MAP_H }, () => Array(MAP_W).fill(0)),
+      buildings: [],
+      units: [],
+      nodes: [],
+      shots: [],
+      cam: { x: 640, y: 80 },
+      selected: [],
+      buildMode: "",
+      player: { cells: 48, metals: 44, gateOpen: true, fire: true },
+      enemy: { cells: 28, metals: 22, gateOpen: true, fire: true, think: 0, wave: 0 },
+      time: 0,
+      over: "",
+      message: "Raise the holdfast. Harvest, hold the gate, then break the enemy seat.",
+    };
+
+    placeFort("player", 3, 23, "north");
+    placeFort("enemy", 23, 3, "south");
+
+    addNode("cells", 14, 22, 48);
+    addNode("metals", 15, 19, 48);
+    addNode("cells", 18, 16, 56);
+    addNode("metals", 21, 18, 56);
+    addNode("cells", 22, 14, 48);
+    addNode("metals", 19, 13, 48);
+    addNode("cells", 8, 14, 40);
+    addNode("metals", 28, 20, 40);
+
+    const seat = state.buildings.find((b) => b.owner === "player" && b.type === "seat");
+    const p = isoToScreen(seat.tx + 1, seat.ty + 1);
+    state.cam.x += 560 - p.x;
+    state.cam.y += 420 - p.y;
+    const haulers = state.units.filter((u) => u.type === "hauler");
+    haulers.forEach((hauler, index) => {
+      const prefer = index % 2 === 0 ? "cells" : "metals";
+      const node = nearestNode(hauler, prefer) || nearestNode(hauler);
+      if (node) issueHarvest(hauler, node);
+    });
+    document.getElementById("end-screen").classList.add("hidden");
+    syncHud();
+  }
+
+  function buildingAt(tx, ty) {
+    if (!inMap(tx, ty) || !state.occ[ty][tx]) return null;
+    return state.buildings.find((b) => b.id === state.occ[ty][tx]) || null;
+  }
+
+  function walkable(tx, ty, owner, ignoreGate) {
+    if (!inMap(tx, ty) || !state.tiles[ty][tx].walk) return false;
+    const b = buildingAt(tx, ty);
+    if (!b) return true;
+    if (b.type === "gate") {
+      const open = b.owner === "player" ? state.player.gateOpen : state.enemy.gateOpen;
+      if (ignoreGate) return true;
+      if (open) return true;
+      return false;
+    }
+    return false;
+  }
+
+  function findPath(sx, sy, gx, gy, owner) {
+    const start = { x: clamp(Math.floor(sx), 0, MAP_W - 1), y: clamp(Math.floor(sy), 0, MAP_H - 1) };
+    let goal = { x: clamp(Math.floor(gx), 0, MAP_W - 1), y: clamp(Math.floor(gy), 0, MAP_H - 1) };
+    if (!walkable(goal.x, goal.y, owner)) {
+      const near = nearestWalkable(goal.x, goal.y, owner);
+      if (!near) return [];
+      goal = near;
+    }
+    const key = (x, y) => `${x},${y}`;
+    const open = [{ x: start.x, y: start.y, g: 0, f: 0 }];
+    const came = new Map();
+    const best = new Map([[key(start.x, start.y), 0]]);
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+
+    while (open.length) {
+      open.sort((a, b) => a.f - b.f);
+      const cur = open.shift();
+      if (cur.x === goal.x && cur.y === goal.y) {
+        const path = [];
+        let k = key(cur.x, cur.y);
+        let node = { x: cur.x, y: cur.y };
+        while (node) {
+          path.push(tileCenter(node.x, node.y));
+          const prev = came.get(k);
+          if (!prev) break;
+          node = prev;
+          k = key(node.x, node.y);
+        }
+        return path.reverse();
+      }
+      for (const [dx, dy] of dirs) {
+        const nx = cur.x + dx;
+        const ny = cur.y + dy;
+        if (!walkable(nx, ny, owner)) continue;
+        const step = dx && dy ? 1.4 : 1;
+        const g = cur.g + step;
+        const nk = key(nx, ny);
+        if (best.has(nk) && best.get(nk) <= g) continue;
+        best.set(nk, g);
+        came.set(nk, { x: cur.x, y: cur.y });
+        const h = Math.hypot(goal.x - nx, goal.y - ny);
+        open.push({ x: nx, y: ny, g, f: g + h });
+      }
+    }
+    return [];
+  }
+
+  function nearestWalkable(tx, ty, owner) {
+    for (let r = 1; r <= 6; r += 1) {
+      for (let y = ty - r; y <= ty + r; y += 1) {
+        for (let x = tx - r; x <= tx + r; x += 1) {
+          if (walkable(x, y, owner)) return { x, y };
+        }
+      }
+    }
+    return null;
+  }
+
+  function ownerState(owner) {
+    return owner === "player" ? state.player : state.enemy;
+  }
+
+  function stockpileFor(owner, kind) {
+    const type = kind === "cells" ? "bank" : "yardmetal";
+    return state.buildings.find((b) => b.owner === owner && b.type === type);
+  }
+
+  function setPath(unit, x, y) {
+    unit.path = findPath(unit.x, unit.y, x, y, unit.owner);
+  }
+
+  function issueMove(unit, x, y) {
+    unit.order = "move";
+    unit.targetId = 0;
+    unit.harvestId = 0;
+    setPath(unit, x, y);
+  }
+
+  function issueHarvest(unit, node) {
+    if (unit.type !== "hauler" || !node || node.amount <= 0) return;
+    unit.order = "harvest";
+    unit.harvestId = node.id;
+    unit.cargoKind = node.kind;
+    setPath(unit, node.tx + 0.5, node.ty + 0.5);
+  }
+
+  function issueAttack(unit, target) {
+    if (UNIT[unit.type].dmg <= 0) return;
+    unit.order = "attack";
+    unit.targetId = target.id;
+    setPath(unit, target.x ?? target.tx + 0.5, target.y ?? target.ty + 0.5);
+  }
+
+  function livingUnits(owner) {
+    return state.units.filter((u) => u.owner === owner && u.hp > 0);
+  }
+
+  function findTarget(id) {
+    return state.units.find((u) => u.id === id) || state.buildings.find((b) => b.id === id) || null;
+  }
+
+  function targetPos(target) {
+    if (!target) return null;
+    if (target.x != null) return { x: target.x, y: target.y };
+    const spec = BUILD[target.type];
+    return { x: target.tx + spec.w / 2, y: target.ty + spec.h / 2 };
+  }
+
+  function hurt(target, dmg) {
+    target.hp -= dmg;
+    if (target.hp > 0) return;
+    target.hp = 0;
+    if (target.type && BUILD[target.type]) {
+      clearOccupy(target);
+      state.buildings = state.buildings.filter((b) => b.id !== target.id);
+    } else {
+      state.units = state.units.filter((u) => u.id !== target.id);
+    }
+    state.selected = state.selected.filter((id) => id !== target.id);
+  }
+
+  function fireAt(from, target, dmg) {
+    const pos = targetPos(target);
+    if (!pos) return;
+    state.shots.push({
+      x1: from.x,
+      y1: from.y,
+      x2: pos.x,
+      y2: pos.y,
+      life: 0.12,
+      owner: from.owner,
+    });
+    hurt(target, dmg);
+  }
+
+  function nearestEnemy(unit, range) {
+    let best = null;
+    let bestD = range;
+    for (const other of state.units) {
+      if (other.owner === unit.owner || other.hp <= 0) continue;
+      const d = dist(unit, other);
+      if (d < bestD) {
+        best = other;
+        bestD = d;
+      }
+    }
+    for (const b of state.buildings) {
+      if (b.owner === unit.owner || b.hp <= 0) continue;
+      const pos = targetPos(b);
+      const d = dist(unit, pos);
+      if (d < bestD) {
+        best = b;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  function updateHauler(unit, dt) {
+    const node = state.nodes.find((n) => n.id === unit.harvestId);
+    if (unit.cargo >= 8) {
+      const pile = stockpileFor(unit.owner, unit.cargoKind || "cells");
+      if (!pile) return;
+      const pos = targetPos(pile);
+      if (dist(unit, pos) < 1.9) {
+        const bag = ownerState(unit.owner);
+        if (unit.cargoKind === "metals") bag.metals += unit.cargo;
+        else bag.cells += unit.cargo;
+        unit.cargo = 0;
+        if (node && node.amount > 0) issueHarvest(unit, node);
+        else unit.order = "idle";
+      } else if (!unit.path.length) {
+        setPath(unit, pos.x, pos.y);
+      }
+      moveAlong(unit, dt);
+      return;
+    }
+    if (!node || node.amount <= 0) {
+      const next = nearestNode(unit, unit.cargoKind) || nearestNode(unit);
+      if (next) issueHarvest(unit, next);
+      else unit.order = "idle";
+      return;
+    }
+    const npos = { x: node.tx + 0.5, y: node.ty + 0.5 };
+    if (dist(unit, npos) < 1.4) {
+      unit.cooldown -= dt;
+      if (unit.cooldown <= 0) {
+        const take = Math.min(2, node.amount, 8 - unit.cargo);
+        node.amount -= take;
+        unit.cargo += take;
+        unit.cargoKind = node.kind;
+        unit.cooldown = 0.45;
+      }
+    } else if (!unit.path.length) {
+      setPath(unit, npos.x, npos.y);
+    }
+    moveAlong(unit, dt);
+  }
+
+  function nearestNode(unit, kind) {
+    let best = null;
+    let bestD = 999;
+    for (const node of state.nodes) {
+      if (node.amount <= 0) continue;
+      if (kind && node.kind !== kind) continue;
+      const d = dist(unit, { x: node.tx + 0.5, y: node.ty + 0.5 });
+      if (d < bestD) {
+        best = node;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  function moveAlong(unit, dt) {
+    if (!unit.path.length) return;
+    const spec = UNIT[unit.type];
+    while (unit.path.length && dist(unit, unit.path[0]) < 0.12) {
+      unit.path.shift();
+    }
+    if (!unit.path.length) return;
+    const dest = unit.path[0];
+    const d = dist(unit, dest);
+    const step = spec.speed * dt;
+    if (d <= step) {
+      unit.x = dest.x;
+      unit.y = dest.y;
+      unit.path.shift();
+    } else {
+      unit.x += ((dest.x - unit.x) / d) * step;
+      unit.y += ((dest.y - unit.y) / d) * step;
+    }
+  }
+
+  function updateUnit(unit, dt) {
+    const bag = ownerState(unit.owner);
+    if (unit.type === "hauler") {
+      if (unit.order === "idle" || unit.order === "harvest") updateHauler(unit, dt);
+      else moveAlong(unit, dt);
+      return;
+    }
+
+    unit.cooldown = Math.max(0, unit.cooldown - dt);
+    let target = unit.targetId ? findTarget(unit.targetId) : null;
+    if (target && target.hp <= 0) target = null;
+    const watch = unit.order === "attack" ? 7 : unit.order === "hold" ? 8 : UNIT[unit.type].range + 2.4;
+    if (!target && bag.fire) target = nearestEnemy(unit, watch);
+    if (target && bag.fire) {
+      const pos = targetPos(target);
+      const range = UNIT[unit.type].range;
+      if (dist(unit, pos) <= range) {
+        unit.path = [];
+        if (unit.cooldown <= 0) {
+          fireAt(unit, target, UNIT[unit.type].dmg);
+          unit.cooldown = unit.type === "line" ? 0.7 : 0.5;
+        }
+      } else if (!unit.path.length) {
+        setPath(unit, pos.x, pos.y);
+        if (!unit.path.length) {
+          const fallback = nearestEnemy(unit, 8);
+          if (fallback) {
+            const fpos = targetPos(fallback);
+            if (dist(unit, fpos) <= range && unit.cooldown <= 0) {
+              fireAt(unit, fallback, UNIT[unit.type].dmg);
+              unit.cooldown = 0.6;
+            } else {
+              setPath(unit, fpos.x, fpos.y);
+            }
+          }
+        }
+      }
+    }
+    moveAlong(unit, dt);
+  }
+
+  function updateTurrets(dt) {
+    for (const turret of state.buildings.filter((b) => b.type === "turret")) {
+      turret.cooldown = Math.max(0, turret.cooldown - dt);
+      const bag = ownerState(turret.owner);
+      if (!bag.fire || turret.cooldown > 0) continue;
+      const from = { ...targetPos(turret), owner: turret.owner, x: targetPos(turret).x, y: targetPos(turret).y };
+      let best = null;
+      let bestD = 5.6;
+      for (const unit of state.units) {
+        if (unit.owner === turret.owner) continue;
+        const d = dist(from, unit);
+        if (d < bestD) {
+          best = unit;
+          bestD = d;
+        }
+      }
+      if (best) {
+        fireAt(from, best, 16);
+        turret.cooldown = 0.55;
+      }
+    }
+  }
+
+  function canPay(owner, cells, metals) {
+    const bag = ownerState(owner);
+    return bag.cells >= cells && bag.metals >= metals;
+  }
+
+  function pay(owner, cells, metals) {
+    const bag = ownerState(owner);
+    bag.cells -= cells;
+    bag.metals -= metals;
+  }
+
+  function tryTrain(owner, type) {
+    const spec = UNIT[type];
+    if (!canPay(owner, spec.costCells, spec.costMetals)) {
+      if (owner === "player") state.message = "Not enough stockpile to train that unit.";
+      return false;
+    }
+    const yard = state.buildings.find((b) => b.owner === owner && b.type === "yard");
+    if (!yard) return false;
+    pay(owner, spec.costCells, spec.costMetals);
+    const spawn = nearestWalkable(yard.tx, yard.ty + 2, owner) || { x: yard.tx, y: yard.ty + 2 };
+    addUnit(owner, type, spawn.x + 0.5, spawn.y + 0.5);
+    if (owner === "player") state.message = `${spec.name} leaves the yard.`;
+    return true;
+  }
+
+  function tryBuild(owner, type, tx, ty) {
+    const cost = type === "wall" ? { cells: 0, metals: 8 } : { cells: 8, metals: 10 };
+    if (!canPay(owner, cost.cells, cost.metals)) {
+      if (owner === "player") state.message = "Not enough stockpile to build that.";
+      return false;
+    }
+    if (!inMap(tx, ty) || !state.tiles[ty][tx].walk || buildingAt(tx, ty)) {
+      if (owner === "player") state.message = "That ground cannot take a foundation.";
+      return false;
+    }
+    const seat = state.buildings.find((b) => b.owner === owner && b.type === "seat");
+    if (!seat || dist({ x: tx, y: ty }, targetPos(seat)) > 12) {
+      if (owner === "player") state.message = "Build closer to your command seat.";
+      return false;
+    }
+    pay(owner, cost.cells, cost.metals);
+    addBuilding(owner, type, tx, ty);
+    if (owner === "player") state.message = `${BUILD[type].name} raised.`;
+    return true;
+  }
+
+  function enemyThink(dt) {
+    const ai = state.enemy;
+    ai.think -= dt;
+    if (ai.think > 0) return;
+    ai.think = 1.4;
+    const enemySeat = state.buildings.find((b) => b.owner === "enemy" && b.type === "seat");
+    if (!enemySeat) return;
+
+    for (const hauler of livingUnits("enemy").filter((u) => u.type === "hauler")) {
+      if (hauler.order === "idle") {
+        const node = nearestNode(hauler);
+        if (node) issueHarvest(hauler, node);
+      }
+    }
+    state.enemy.gateOpen = true;
+
+    if (ai.metals >= 8 && Math.random() < 0.35) {
+      const seat = state.buildings.find((b) => b.owner === "enemy" && b.type === "seat");
+      if (seat) {
+        const tx = seat.tx + Math.floor(Math.random() * 9) - 3;
+        const ty = seat.ty + 6 + Math.floor(Math.random() * 3);
+        tryBuild("enemy", "wall", tx, ty);
+      }
+    }
+
+    if (livingUnits("enemy").filter((u) => u.type !== "hauler").length < 4) {
+      if (canPay("enemy", 18, 16)) tryTrain("enemy", "line");
+      else if (canPay("enemy", 12, 10)) tryTrain("enemy", "ugv");
+    }
+    if (livingUnits("enemy").filter((u) => u.type === "hauler").length < 2 && canPay("enemy", 10, 6)) {
+      tryTrain("enemy", "hauler");
+    }
+
+    ai.wave += 1;
+    if (state.time > 55 && ai.wave % 12 === 0) {
+      ai.gateOpen = true;
+      const playerSeat = state.buildings.find((b) => b.owner === "player" && b.type === "seat");
+      const fighters = livingUnits("enemy").filter((u) => u.type !== "hauler");
+      if (playerSeat) {
+        for (const unit of fighters.slice(1)) {
+          issueAttack(unit, playerSeat);
+        }
+      }
+    }
+  }
+
+  function checkEnd() {
+    const playerSeat = state.buildings.find((b) => b.owner === "player" && b.type === "seat");
+    const enemySeat = state.buildings.find((b) => b.owner === "enemy" && b.type === "seat");
+    const enemyUnits = livingUnits("enemy").length;
+    if (!playerSeat) {
+      state.over = "lose";
+      showEnd("Seat lost", "The command seat went dark. The holdfast cannot stand.");
+    } else if (!enemySeat && enemyUnits === 0) {
+      state.over = "win";
+      showEnd("Holdfast kept", "Every enemy unit and the enemy command seat are gone.");
+    } else if (!enemySeat && enemyUnits > 0) {
+      state.message = `Enemy seat down. ${enemyUnits} enemy units still remain.`;
+    }
+  }
+
+  function showEnd(title, body) {
+    document.getElementById("end-title").textContent = title;
+    document.getElementById("end-body").textContent = body;
+    document.getElementById("end-screen").classList.remove("hidden");
+  }
+
+  function update(dt) {
+    if (state.over) return;
+    state.time += dt;
+    panFromKeys(dt);
+    for (const unit of state.units) updateUnit(unit, dt);
+    updateTurrets(dt);
+    enemyThink(dt);
+    state.shots = state.shots.filter((s) => {
+      s.life -= dt;
+      return s.life > 0;
+    });
+    state.nodes = state.nodes.filter((n) => n.amount > 0);
+    checkEnd();
+    syncHud();
+  }
+
+  function panFromKeys(dt) {
+    const speed = 280 * dt;
+    if (keys.has("w") || keys.has("arrowup")) state.cam.y += speed;
+    if (keys.has("s") || keys.has("arrowdown")) state.cam.y -= speed;
+    if (keys.has("a") || keys.has("arrowleft")) state.cam.x += speed;
+    if (keys.has("d") || keys.has("arrowright")) state.cam.x -= speed;
+  }
+
+  function drawDiamond(x, y, fill, stroke) {
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + TILE_W / 2, y + TILE_H / 2);
+    ctx.lineTo(x, y + TILE_H);
+    ctx.lineTo(x - TILE_W / 2, y + TILE_H / 2);
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.stroke();
+    }
+  }
+
+  function drawBlock(tx, ty, w, h, height, color, top) {
+    const p = isoToScreen(tx, ty + h);
+    const hw = (TILE_W / 2) * ((w + h) / 2);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y - height);
+    ctx.lineTo(p.x + hw, p.y + (TILE_H / 2) * ((w + h) / 2) - height);
+    ctx.lineTo(p.x + hw, p.y + (TILE_H / 2) * ((w + h) / 2));
+    ctx.lineTo(p.x, p.y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = top;
+    ctx.beginPath();
+    const topP = isoToScreen(tx + w / 2, ty + h / 2);
+    ctx.moveTo(topP.x, topP.y - height - 8);
+    ctx.lineTo(topP.x + (TILE_W / 2) * w * 0.7, topP.y - height + 4);
+    ctx.lineTo(topP.x, topP.y - height + 14);
+    ctx.lineTo(topP.x - (TILE_W / 2) * w * 0.7, topP.y - height + 4);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function render() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#1a2220";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    for (let y = 0; y < MAP_H; y += 1) {
+      for (let x = 0; x < MAP_W; x += 1) {
+        const p = isoToScreen(x, y);
+        const tile = state.tiles[y][x];
+        let fill = tile.kind === "river" ? "#2b5d6a" : tile.kind === "dirt" ? "#4a4638" : "#3d4a38";
+      ctx.lineWidth = 1;
+        if ((x + y) % 2 === 0 && tile.kind !== "river") fill = tile.kind === "dirt" ? "#524c3c" : "#445240";
+        drawDiamond(p.x, p.y, fill, "rgba(0,0,0,0.12)");
+      }
+    }
+
+    for (const node of state.nodes) {
+      const p = isoToScreen(node.tx + 0.5, node.ty + 0.5);
+      ctx.fillStyle = node.kind === "cells" ? "#e0c15a" : "#c4b49a";
+      ctx.beginPath();
+      ctx.arc(p.x, p.y + 8, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#f4efe4";
+      ctx.font = "11px sans-serif";
+      ctx.fillText(node.kind === "cells" ? "CELL" : "METAL", p.x - 14, p.y - 4);
+    }
+
+    const drawables = [
+      ...state.buildings.map((b) => ({ kind: "b", z: b.tx + b.ty, ref: b })),
+      ...state.units.map((u) => ({ kind: "u", z: u.x + u.y, ref: u })),
+    ].sort((a, b) => a.z - b.z);
+
+    for (const item of drawables) {
+      if (item.kind === "b") drawBuilding(item.ref);
+      else drawUnit(item.ref);
+    }
+
+    for (const shot of state.shots) {
+      const a = isoToScreen(shot.x1, shot.y1);
+      const b = isoToScreen(shot.x2, shot.y2);
+      ctx.strokeStyle = shot.owner === "player" ? "#9be7ea" : "#e07a6a";
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+
+    if (state.buildMode) {
+      const iso = screenToIso(mouse.x, mouse.y);
+      const tx = Math.floor(iso.x);
+      const ty = Math.floor(iso.y);
+      if (inMap(tx, ty)) {
+        const p = isoToScreen(tx, ty);
+        drawDiamond(p.x, p.y, "rgba(224,162,74,0.35)");
+      }
+    }
+  }
+
+  function drawBuilding(b) {
+    const spec = BUILD[b.type];
+    const selected = state.selected.includes(b.id);
+    let color = spec.color;
+    let top = "#d9d0c2";
+    let height = b.type === "wall" || b.type === "gate" ? 30 : 16;
+    if (b.type === "seat") {
+      height = 28;
+      top = "#f0c27a";
+    }
+    if (b.type === "hall") {
+      height = 26;
+      top = "#7fe0e4";
+    }
+    if (b.owner === "enemy") {
+      color = shade(color, -18);
+      top = "#c9b0a8";
+    }
+    if (b.type === "gate") {
+      const open = b.owner === "player" ? state.player.gateOpen : state.enemy.gateOpen;
+      top = open ? "#f0c27a" : "#8a6230";
+      height = open ? 10 : 24;
+    }
+    drawBlock(b.tx, b.ty, spec.w, spec.h, height, color, selected ? "#fff3d0" : top);
+    const p = isoToScreen(b.tx + spec.w / 2, b.ty + spec.h / 2);
+    if (b.type === "hall") {
+      ctx.fillStyle = "#4fd2d8";
+      ctx.fillRect(p.x - 8, p.y - height - 18, 16, 4);
+      ctx.fillStyle = "#d7ffff";
+      ctx.font = "10px sans-serif";
+      ctx.fillText("G1", p.x - 7, p.y - height - 22);
+    }
+    if (b.hp < b.maxHp) {
+      ctx.fillStyle = "#222";
+      ctx.fillRect(p.x - 14, p.y - height - 10, 28, 4);
+      ctx.fillStyle = b.owner === "player" ? "#7dce82" : "#d45a4a";
+      ctx.fillRect(p.x - 14, p.y - height - 10, 28 * (b.hp / b.maxHp), 4);
+    }
+  }
+
+  function shade(hex, amt) {
+    const n = parseInt(hex.slice(1), 16);
+    const r = clamp((n >> 16) + amt, 0, 255);
+    const g = clamp(((n >> 8) & 255) + amt, 0, 255);
+    const b = clamp((n & 255) + amt, 0, 255);
+    return `rgb(${r},${g},${b})`;
+  }
+
+  function drawUnit(u) {
+    const p = isoToScreen(u.x, u.y);
+    const selected = state.selected.includes(u.id);
+    ctx.fillStyle = u.owner === "player" ? "#d7c4a3" : "#c46a5c";
+    if (u.type === "hauler") ctx.fillStyle = u.owner === "player" ? "#c2b08a" : "#b56a60";
+    if (u.type === "line") ctx.fillStyle = u.owner === "player" ? "#8f9aa0" : "#a85a52";
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y + 6, u.type === "line" ? 14 : 11, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = u.owner === "player" ? "#e0a24a" : "#d45a4a";
+    ctx.fillRect(p.x - 4, p.y - 8, 8, 10);
+    ctx.fillStyle = "#f4efe4";
+    ctx.font = "11px sans-serif";
+    ctx.fillText(u.type === "hauler" ? "H" : u.type === "ugv" ? "U" : "L", p.x - 4, p.y - 12);
+    if (selected) {
+      ctx.strokeStyle = "#fff3d0";
+      ctx.strokeRect(p.x - 12, p.y - 10, 24, 22);
+    }
+    if (u.hp < u.maxHp) {
+      ctx.fillStyle = "#222";
+      ctx.fillRect(p.x - 12, p.y - 14, 24, 3);
+      ctx.fillStyle = "#7dce82";
+      ctx.fillRect(p.x - 12, p.y - 14, 24 * (u.hp / u.maxHp), 3);
+    }
+  }
+
+  function syncHud() {
+    document.getElementById("stock-cells").textContent = String(Math.floor(state.player.cells));
+    document.getElementById("stock-metals").textContent = String(Math.floor(state.player.metals));
+    document.getElementById("stock-grade").textContent = "1 · GPU racks";
+    document.getElementById("stock-gate").textContent = state.player.gateOpen ? "Open" : "Sealed";
+    document.getElementById("btn-gate").textContent = state.player.gateOpen ? "Seal gate" : "Open gate";
+    document.getElementById("btn-fire").textContent = state.player.fire ? "Hold fire" : "Authorize fire";
+    document.getElementById("status-line").textContent = state.message;
+    const sel = state.selected.map(findTarget).filter(Boolean);
+    const box = document.getElementById("selection");
+    if (!sel.length) {
+      box.textContent = "Nothing selected.";
+      return;
+    }
+    box.innerHTML = sel.map((item) => {
+      const name = item.type && UNIT[item.type] ? UNIT[item.type].name : BUILD[item.type].name;
+      return `<div>${name} · ${Math.ceil(item.hp)} hp</div>`;
+    }).join("");
+  }
+
+  function resize() {
+    canvas.width = Math.max(640, window.innerWidth - 280);
+    canvas.height = window.innerHeight;
+  }
+
+  function pick(sx, sy) {
+    const iso = screenToIso(sx, sy);
+    const tx = Math.floor(iso.x);
+    const ty = Math.floor(iso.y);
+    let bestUnit = null;
+    let bestD = 1.05;
+    for (const unit of state.units) {
+      const d = dist(unit, iso);
+      if (d < bestD) {
+        bestUnit = unit;
+        bestD = d;
+      }
+    }
+    if (bestUnit) return { unit: bestUnit };
+    const building = buildingAt(tx, ty);
+    if (building) return { building };
+    const node = state.nodes.find((n) => n.tx === tx && n.ty === ty);
+    if (node) return { node };
+    return { tx, ty, iso };
+  }
+
+  function onClick(ev) {
+    if (state.over) return;
+    const rect = canvas.getBoundingClientRect();
+    const sx = ev.clientX - rect.left;
+    const sy = ev.clientY - rect.top;
+    const hit = pick(sx, sy);
+
+    if (state.buildMode && hit.tx != null) {
+      tryBuild("player", state.buildMode, hit.tx, hit.ty);
+      state.buildMode = "";
+      return;
+    }
+
+    if (hit.building && hit.building.owner === "player" && hit.building.type === "gate") {
+      state.player.gateOpen = !state.player.gateOpen;
+      state.message = state.player.gateOpen ? "Gate open." : "Gate sealed.";
+      state.selected = [hit.building.id];
+      return;
+    }
+
+    const selectedUnits = state.selected.map(findTarget).filter((t) => t && t.x != null && t.owner === "player");
+
+    if (hit.unit && hit.unit.owner === "player") {
+      state.selected = [hit.unit.id];
+      return;
+    }
+    if (hit.building && hit.building.owner === "player") {
+      state.selected = [hit.building.id];
+      return;
+    }
+    if (hit.node && selectedUnits.some((u) => u.type === "hauler")) {
+      for (const unit of selectedUnits.filter((u) => u.type === "hauler")) issueHarvest(unit, hit.node);
+      state.message = "Haulers rolling to harvest.";
+      return;
+    }
+    if ((hit.unit && hit.unit.owner === "enemy") || (hit.building && hit.building.owner === "enemy")) {
+      const target = hit.unit || hit.building;
+      for (const unit of selectedUnits) issueAttack(unit, target);
+      return;
+    }
+    if (hit.iso && selectedUnits.length) {
+      for (const unit of selectedUnits) issueMove(unit, hit.iso.x, hit.iso.y);
+    } else {
+      state.selected = [];
+    }
+  }
+
+  function loop(ts) {
+    const dt = Math.min(0.05, (ts - lastTs) / 1000 || 0.016);
+    lastTs = ts;
+    update(dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  function bind() {
+    window.addEventListener("resize", resize);
+    window.addEventListener("keydown", (e) => {
+      keys.add(e.key.toLowerCase());
+      if (e.key.toLowerCase() === "h") state.message = "Click a cache or scrap pile to harvest.";
+    });
+    window.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
+    canvas.addEventListener("mousedown", (e) => {
+      if (e.button === 1 || e.button === 2) {
+        dragging = true;
+        dragStart = { x: e.clientX, y: e.clientY, camX: state.cam.x, camY: state.cam.y };
+      }
+    });
+    window.addEventListener("mouseup", () => {
+      dragging = false;
+    });
+    window.addEventListener("mousemove", (e) => {
+      const rect = canvas.getBoundingClientRect();
+      mouse.x = e.clientX - rect.left;
+      mouse.y = e.clientY - rect.top;
+      if (dragging && dragStart) {
+        state.cam.x = dragStart.camX + (e.clientX - dragStart.x);
+        state.cam.y = dragStart.camY + (e.clientY - dragStart.y);
+      }
+    });
+    canvas.addEventListener("click", onClick);
+    canvas.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const hit = pick(e.clientX - rect.left, e.clientY - rect.top);
+      const selectedUnits = state.selected.map(findTarget).filter((t) => t && t.x != null && t.owner === "player");
+      if (hit.node) {
+        for (const unit of selectedUnits.filter((u) => u.type === "hauler")) issueHarvest(unit, hit.node);
+      } else if ((hit.unit && hit.unit.owner === "enemy") || (hit.building && hit.building.owner === "enemy")) {
+        for (const unit of selectedUnits) issueAttack(unit, hit.unit || hit.building);
+      } else if (hit.iso) {
+        for (const unit of selectedUnits) issueMove(unit, hit.iso.x, hit.iso.y);
+      }
+    });
+    document.querySelectorAll("[data-build]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.buildMode = btn.getAttribute("data-build");
+        state.message = `Place a ${state.buildMode} on free ground near the seat.`;
+      });
+    });
+    document.querySelectorAll("[data-train]").forEach((btn) => {
+      btn.addEventListener("click", () => tryTrain("player", btn.getAttribute("data-train")));
+    });
+    document.getElementById("btn-gate").addEventListener("click", () => {
+      state.player.gateOpen = !state.player.gateOpen;
+      state.message = state.player.gateOpen ? "Gate open." : "Gate sealed.";
+    });
+    document.getElementById("btn-fire").addEventListener("click", () => {
+      state.player.fire = !state.player.fire;
+      state.message = state.player.fire ? "Fire authorized." : "Fire held.";
+    });
+    document.getElementById("btn-army").addEventListener("click", () => {
+      state.selected = livingUnits("player").filter((u) => u.type !== "hauler").map((u) => u.id);
+      state.message = "Army selected. Click ground to move, or an enemy to attack.";
+    });
+    document.getElementById("btn-restart").addEventListener("click", newGame);
+  }
+
+  window.HOLDFAST = {
+    getState: () => state,
+    newGame,
+    tryTrain,
+    tryBuild,
+    issueHarvest,
+    issueAttack,
+    livingUnits,
+  };
+
+  resize();
+  bind();
+  newGame();
+  requestAnimationFrame(loop);
+})();

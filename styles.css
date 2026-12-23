@@ -1,0 +1,159 @@
+:root {
+  --bg: #14181c;
+  --panel: #1c2329;
+  --line: #3a4650;
+  --text: #e8e2d6;
+  --muted: #9aa6ae;
+  --amber: #e0a24a;
+  --cyan: #4fd2d8;
+  --red: #d45a4a;
+  --metal: #c4b49a;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Segoe UI", "Trebuchet MS", sans-serif;
+}
+
+#app {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+}
+
+#topbar {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  left: 0;
+  right: 280px;
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 16px;
+  background: linear-gradient(180deg, rgba(12, 16, 18, 0.92), rgba(12, 16, 18, 0.55));
+  pointer-events: none;
+}
+
+.brand {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.brand strong {
+  letter-spacing: 0.16em;
+  color: var(--amber);
+}
+
+.brand span, .hint, .stock em, small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.stocks {
+  display: flex;
+  gap: 14px;
+}
+
+.stock {
+  min-width: 88px;
+}
+
+.stock b {
+  display: block;
+  font-size: 18px;
+}
+
+.stock.cells b { color: #f0d27a; }
+.stock.metals b { color: var(--metal); }
+.stock.grade b { color: var(--cyan); }
+.stock.gate b { color: var(--amber); }
+
+#game {
+  display: block;
+  width: calc(100% - 280px);
+  height: 100%;
+  cursor: crosshair;
+}
+
+#panel {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  right: 0;
+  width: 280px;
+  height: 100%;
+  padding: 16px;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+  overflow: auto;
+}
+
+#panel h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  color: var(--amber);
+}
+
+#status-line, #selection, .hint {
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+#status-line {
+  min-height: 2.8em;
+}
+
+.card {
+  margin: 12px 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  background: #161c21;
+  min-height: 72px;
+}
+
+.actions {
+  display: grid;
+  gap: 8px;
+}
+
+button {
+  appearance: none;
+  border: 1px solid #5a4a32;
+  background: #2a241c;
+  color: var(--text);
+  padding: 8px 10px;
+  text-align: left;
+  cursor: pointer;
+}
+
+button:hover { border-color: var(--amber); }
+button small { display: block; }
+
+#end-screen {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 10, 12, 0.72);
+}
+
+#end-screen.hidden { display: none; }
+
+.end-card {
+  width: min(420px, 90vw);
+  padding: 24px;
+  background: #1c2329;
+  border: 1px solid var(--amber);
+}
+
+.end-card h2 { margin-top: 0; color: var(--amber); }
+.end-card button { width: 100%; text-align: center; }
