@@ -100,6 +100,52 @@
   let dragging = false;
   let dragStart = null;
   let mouse = { x: 0, y: 0 };
+  const sprites = {};
+  const hostileSprites = {};
+  const SPRITE_FILES = [
+    "mast", "seat-shared", "wall-shared", "hall-shared", "yard-shared", "datacenter-shared",
+    "bank", "yardmetal", "vault", "turret-shared", "fiber-shared",
+    "unit-line-shared", "unit-ugv-shared", "unit-hauler-shared", "unit-drone-shared",
+    "wardens-gate", "wardens-seat", "wardens-wall", "wardens-hall", "wardens-ugv",
+    "wardens-line", "wardens-hauler", "wardens-turret",
+    "deepcut-hall", "deepcut-gate", "deepcut-yard", "deepcut-seat", "deepcut-wall",
+    "deepcut-ugv", "deepcut-line", "deepcut-hauler", "deepcut-bore", "deepcut-tunnel",
+    "signal-seat", "signal-hall", "signal-wall", "signal-datacenter", "signal-yard",
+    "signal-mast", "signal-fiber", "signal-line", "signal-ugv", "signal-hauler",
+    "tile-dirt", "tile-ground", "tile-water", "tile-canal", "tile-mountain",
+    "tile-dirt-fill", "tile-water-fill",
+    "bridge", "tunnel", "lock", "node-cell", "node-core", "node-metal", "node-scrap",
+    "fx-beam", "fx-tracer-blue", "fx-tracer-red", "fx-muzzle", "fx-blast", "fx-smoke",
+    "fx-dust", "fx-ring", "fx-spark", "fx-flash", "fx-bore-dust",
+  ];
+
+  function tintHostile(image) {
+    const canvasTint = document.createElement("canvas");
+    canvasTint.width = image.width;
+    canvasTint.height = image.height;
+    const tintCtx = canvasTint.getContext("2d");
+    tintCtx.drawImage(image, 0, 0);
+    tintCtx.globalCompositeOperation = "source-atop";
+    tintCtx.fillStyle = "rgba(196, 64, 52, 0.34)";
+    tintCtx.fillRect(0, 0, canvasTint.width, canvasTint.height);
+    return canvasTint;
+  }
+
+  function loadSprites() {
+    SPRITE_FILES.forEach((name) => {
+      const image = new Image();
+      image.onload = () => {
+        sprites[name] = image;
+        hostileSprites[name] = tintHostile(image);
+      };
+      image.src = `assets/${name}.png`;
+    });
+  }
+
+  function spriteFor(name, hostile) {
+    if (hostile && hostileSprites[name]) return hostileSprites[name];
+    return sprites[name] || null;
+  }
 
   function uid() {
     nextId += 1;
@@ -774,7 +820,7 @@
       y1: from.y,
       x2: pos.x,
       y2: pos.y,
-      life: 0.12,
+      life: 0.18,
       owner: from.owner,
     });
     hurt(target, dmg);
@@ -1400,6 +1446,184 @@
     return { wall: "#6d7174", wallTop: "#9aa0a4", accent: "#b86a32", hall: "#3a6d74" };
   }
 
+  function drawTileImage(img, x, y, width) {
+    const p = isoToScreen(x, y);
+    if (!img) return false;
+    const height = width * (img.height / img.width);
+    ctx.drawImage(img, p.x - width / 2, p.y + TILE_H / 2 - height / 2, width, height);
+    return true;
+  }
+
+  function addDiamondPath(px, py, pad = 0) {
+    ctx.moveTo(px, py - pad);
+    ctx.lineTo(px + TILE_W / 2 + pad, py + TILE_H / 2);
+    ctx.lineTo(px, py + TILE_H + pad);
+    ctx.lineTo(px - TILE_W / 2 - pad, py + TILE_H / 2);
+    ctx.closePath();
+  }
+
+  function clipDiamondPath(px, py, pad = 0) {
+    ctx.beginPath();
+    addDiamondPath(px, py, pad);
+  }
+
+  function isWaterTile(kind) {
+    return kind === "river" || kind === "canal" || kind === "bridge";
+  }
+
+  function drawFillTexture(img, minX, minY, maxX, maxY) {
+    if (!img) return;
+    const scale = 0.38;
+    const tw = img.width * scale;
+    const th = img.height * scale;
+    const firstX = Math.floor((minX - state.cam.x) / tw) * tw;
+    const firstY = Math.floor((minY - state.cam.y) / th) * th;
+    const lastX = maxX - state.cam.x;
+    const lastY = maxY - state.cam.y;
+    for (let ty = firstY; ty < lastY; ty += th) {
+      for (let tx = firstX; tx < lastX; tx += tw) {
+        ctx.drawImage(img, state.cam.x + tx, state.cam.y + ty, tw, th);
+      }
+    }
+  }
+
+  let waterMask = null;
+  let waterBlur = null;
+  let waterLayer = null;
+
+  function ensureWaterCanvases() {
+    if (waterMask && waterMask.width === canvas.width && waterMask.height === canvas.height) return;
+    waterMask = document.createElement("canvas");
+    waterBlur = document.createElement("canvas");
+    waterLayer = document.createElement("canvas");
+    for (const layer of [waterMask, waterBlur, waterLayer]) {
+      layer.width = canvas.width;
+      layer.height = canvas.height;
+    }
+  }
+
+  function drawWaterRegion() {
+    const img = sprites["tile-water-fill"];
+    const pad = 6;
+    ensureWaterCanvases();
+    const maskCtx = waterMask.getContext("2d");
+    const blurCtx = waterBlur.getContext("2d");
+    const layerCtx = waterLayer.getContext("2d");
+    maskCtx.clearRect(0, 0, canvas.width, canvas.height);
+    maskCtx.fillStyle = "#ffffff";
+    let found = false;
+    for (let y = 0; y < MAP_H; y += 1) {
+      for (let x = 0; x < MAP_W; x += 1) {
+        if (!isWaterTile(state.tiles[y][x].kind)) continue;
+        found = true;
+        const p = isoToScreen(x, y);
+        maskCtx.beginPath();
+        maskCtx.moveTo(p.x, p.y - pad);
+        maskCtx.lineTo(p.x + TILE_W / 2 + pad, p.y + TILE_H / 2);
+        maskCtx.lineTo(p.x, p.y + TILE_H + pad);
+        maskCtx.lineTo(p.x - TILE_W / 2 - pad, p.y + TILE_H / 2);
+        maskCtx.closePath();
+        maskCtx.fill();
+      }
+    }
+    if (!found) return;
+
+    blurCtx.clearRect(0, 0, canvas.width, canvas.height);
+    blurCtx.filter = "blur(8px)";
+    blurCtx.drawImage(waterMask, 0, 0);
+    blurCtx.filter = "none";
+
+    layerCtx.clearRect(0, 0, canvas.width, canvas.height);
+    layerCtx.fillStyle = "#245664";
+    layerCtx.fillRect(0, 0, canvas.width, canvas.height);
+    if (img) {
+      const scale = 0.38;
+      const tw = img.width * scale;
+      const th = img.height * scale;
+      const firstX = Math.floor((-state.cam.x) / tw) * tw;
+      const firstY = Math.floor((-state.cam.y) / th) * th;
+      for (let ty = firstY; ty < canvas.height - state.cam.y; ty += th) {
+        for (let tx = firstX; tx < canvas.width - state.cam.x; tx += tw) {
+          layerCtx.drawImage(img, state.cam.x + tx, state.cam.y + ty, tw, th);
+        }
+      }
+    }
+    layerCtx.fillStyle = "rgba(12, 48, 62, 0.14)";
+    layerCtx.fillRect(0, 0, canvas.width, canvas.height);
+    layerCtx.globalCompositeOperation = "destination-in";
+    layerCtx.drawImage(waterBlur, 0, 0);
+    layerCtx.globalCompositeOperation = "source-over";
+    ctx.drawImage(waterLayer, 0, 0);
+  }
+
+  function drawGroundFill(img, x, y, fallback, overlay, pad = 0) {
+    const p = isoToScreen(x, y);
+    if (pad <= 0) drawDiamond(p.x, p.y, fallback, "rgba(0,0,0,0.10)");
+    else {
+      ctx.fillStyle = fallback;
+      clipDiamondPath(p.x, p.y, pad);
+      ctx.fill();
+    }
+    if (!img) return;
+    const worldX = (x - y) * (TILE_W / 2);
+    const worldY = (x + y) * (TILE_H / 2);
+    ctx.save();
+    clipDiamondPath(p.x, p.y, pad);
+    ctx.clip();
+    drawFillTexture(
+      img,
+      state.cam.x + worldX - TILE_W / 2 - pad,
+      state.cam.y + worldY - pad,
+      state.cam.x + worldX + TILE_W / 2 + pad,
+      state.cam.y + worldY + TILE_H + pad,
+    );
+    if (overlay) {
+      ctx.fillStyle = overlay;
+      ctx.fillRect(p.x - TILE_W / 2 - pad, p.y - pad, TILE_W + pad * 2, TILE_H + pad * 2);
+    }
+    ctx.restore();
+  }
+
+  function drawAnchored(img, cx, footY, width) {
+    if (!img) return 0;
+    const height = width * (img.height / img.width);
+    ctx.drawImage(img, cx - width / 2, footY - height, width, height);
+    return height;
+  }
+
+  function buildingSpriteName(building) {
+    const faction = factionOf(building.owner);
+    const specific = `${faction}-${building.type}`;
+    if (sprites[specific]) return specific;
+    if (building.type === "mast" && sprites["signal-mast"] && faction === "signal") return "signal-mast";
+    if (building.type === "fiber" && faction === "signal") return "signal-fiber";
+    if (building.type === "datacenter" && faction === "signal") return "signal-datacenter";
+    if (building.type === "turret" && faction === "wardens") return "wardens-turret";
+    if (building.type === "gate") return "wardens-gate";
+    const shared = {
+      seat: "seat-shared",
+      mast: "mast",
+      hall: "hall-shared",
+      bank: "bank",
+      yardmetal: "yardmetal",
+      vault: "vault",
+      datacenter: "datacenter-shared",
+      fiber: "fiber-shared",
+      yard: "yard-shared",
+      wall: "wall-shared",
+      turret: "turret-shared",
+    };
+    return shared[building.type] || null;
+  }
+
+  function unitSpriteName(unit) {
+    const faction = factionOf(unit.owner);
+    const kind = unit.type === "convoy" ? "hauler" : unit.type;
+    const specific = `${faction}-${kind}`;
+    if (sprites[specific]) return specific;
+    return `unit-${kind}-shared`;
+  }
+
   function render() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     const sky = ctx.createLinearGradient(0, 0, 0, canvas.height);
@@ -1409,6 +1633,7 @@
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     if (!state || state.mode === "menu") return;
+    ctx.imageSmoothingEnabled = true;
 
     for (let y = 0; y < MAP_H; y += 1) {
       for (let x = 0; x < MAP_W; x += 1) {
@@ -1421,33 +1646,48 @@
         else if (tile.kind === "mountain") fill = (x + y) % 2 ? "#4a4742" : "#5a564f";
         else if (tile.kind === "dirt") fill = (x + y) % 2 ? "#4a4336" : "#554c3c";
         else fill = (x + y) % 2 ? "#343b32" : "#3d4638";
-        drawDiamond(p.x, p.y, fill, "rgba(0,0,0,0.18)");
-        if (tile.kind === "mountain") {
-          ctx.fillStyle = "rgba(20,18,16,0.28)";
-          ctx.beginPath();
-          ctx.moveTo(p.x, p.y - 8);
-          ctx.lineTo(p.x + 10, p.y + 8);
-          ctx.lineTo(p.x - 10, p.y + 8);
-          ctx.closePath();
-          ctx.fill();
+        const dirtFill = isWaterTile(tile.kind) ? ((x + y) % 2 ? "#343b32" : "#3d4638") : fill;
+        const overlay = tile.kind === "dirt" ? "rgba(70, 48, 28, 0.16)" : tile.kind === "mountain" ? "rgba(40, 38, 34, 0.22)" : null;
+        drawGroundFill(sprites["tile-dirt-fill"], x, y, dirtFill, overlay);
+      }
+    }
+    drawWaterRegion();
+
+    for (let y = 0; y < MAP_H; y += 1) {
+      for (let x = 0; x < MAP_W; x += 1) {
+        const tile = state.tiles[y][x];
+        const p = isoToScreen(x, y);
+        if (tile.kind === "mountain" && (x + y) % 2 === 0) {
+          drawAnchored(sprites["tile-mountain"], p.x, p.y + TILE_H + 4, 62);
+        } else if (tile.kind === "bridge" && ((x === 22 && y === 21) || (x === 31 && y === 22))) {
+          drawAnchored(sprites.bridge, p.x, p.y + TILE_H + 8, 96);
+        } else if (tile.kind === "tunnel") {
+          drawAnchored(sprites["deepcut-tunnel"] || sprites.tunnel, p.x, p.y + TILE_H + 2, 70);
         }
       }
     }
 
+    if (state.drill) {
+      const p = isoToScreen(state.drill.tx, state.drill.ty);
+      drawAnchored(sprites["deepcut-bore"], p.x, p.y + TILE_H + 4, 78);
+      drawAnchored(sprites["fx-bore-dust"], p.x + 18, p.y + TILE_H, 36);
+    }
+
     for (const node of state.nodes) {
       const p = isoToScreen(node.tx + 0.5, node.ty + 0.5);
-      ctx.fillStyle = "#2a2c28";
-      ctx.beginPath();
-      ctx.ellipse(p.x, p.y + 12, 14, 7, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = node.kind === "cells" ? "#e0c15a" : node.kind === "cores" ? "#7fd4ea" : "#b7a48a";
-      ctx.fillRect(p.x - 8, p.y - 2, 7, 12);
-      ctx.fillRect(p.x + 1, p.y + 1, 7, 9);
-      ctx.fillStyle = node.kind === "cores" ? "#d7fbff" : "#fff4d2";
-      ctx.fillRect(p.x - 6, p.y, 3, 6);
+      const nodeSprite = node.kind === "cells" ? sprites["node-cell"] : node.kind === "cores" ? sprites["node-core"] : sprites["node-metal"] || sprites["node-scrap"];
+      if (!drawAnchored(nodeSprite, p.x, p.y + 16, 42)) {
+        ctx.fillStyle = "#2a2c28";
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y + 12, 14, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = node.kind === "cells" ? "#e0c15a" : node.kind === "cores" ? "#7fd4ea" : "#b7a48a";
+        ctx.fillRect(p.x - 8, p.y - 2, 7, 12);
+        ctx.fillRect(p.x + 1, p.y + 1, 7, 9);
+      }
       ctx.fillStyle = "#f4efe4";
       ctx.font = "10px sans-serif";
-      ctx.fillText(node.kind === "cells" ? "CELL" : node.kind === "cores" ? "CORE" : "METAL", p.x - 14, p.y - 2);
+      ctx.fillText(node.kind === "cells" ? "CELL" : node.kind === "cores" ? "CORE" : "METAL", p.x - 14, p.y - 10);
     }
 
     const drawables = [
@@ -1461,13 +1701,7 @@
     }
 
     for (const shot of state.shots) {
-      const a = isoToScreen(shot.x1, shot.y1);
-      const b = isoToScreen(shot.x2, shot.y2);
-      ctx.strokeStyle = !isHostile(cmd(), shot.owner) ? "#9be7ea" : "#e07a6a";
-      ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
-      ctx.stroke();
+      drawShot(shot);
     }
 
     if (state.buildMode) {
@@ -1480,6 +1714,30 @@
       }
     }
     drawMinimap();
+  }
+
+  function drawShot(shot) {
+    const a = isoToScreen(shot.x1, shot.y1);
+    const b = isoToScreen(shot.x2, shot.y2);
+    const friendly = !isHostile(cmd(), shot.owner);
+    const beam = friendly ? sprites["fx-beam"] : sprites["fx-tracer-red"];
+    const angle = Math.atan2(b.y - a.y, b.x - a.x);
+    const length = Math.max(18, Math.hypot(b.x - a.x, b.y - a.y));
+    ctx.save();
+    ctx.translate(a.x, a.y - 10);
+    ctx.rotate(angle);
+    if (beam) ctx.drawImage(beam, 0, -6, length, 12);
+    else {
+      ctx.strokeStyle = friendly ? "#9be7ea" : "#e07a6a";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(length, 0);
+      ctx.stroke();
+    }
+    ctx.restore();
+    if (sprites["fx-muzzle"]) ctx.drawImage(sprites["fx-muzzle"], a.x - 10, a.y - 22, 20, 16);
+    if (sprites["fx-spark"]) ctx.drawImage(sprites["fx-spark"], b.x - 12, b.y - 22, 24, 20);
   }
 
   function drawMinimap() {
@@ -1517,9 +1775,27 @@
     const selected = state.selected.includes(b.id);
     const tone = factionTone(b.owner);
     const p = isoToScreen(b.tx + spec.w / 2, b.ty + spec.h / 2);
+    const hostile = isHostile(cmd(), b.owner);
+    const sprite = spriteFor(buildingSpriteName(b), hostile);
+    const footY = p.y + spec.h * 10;
     let height = 18;
 
-    if (b.type === "wall") {
+    if (sprite) {
+      const width = spec.w > 1 ? 122 : (b.type === "mast" || b.type === "fiber" ? 54 : 74);
+      if (selected && sprites["fx-ring"]) {
+        ctx.globalAlpha = 0.72;
+        ctx.drawImage(sprites["fx-ring"], p.x - 42, footY - 26, 84, 42);
+        ctx.globalAlpha = 1;
+      }
+      if (b.type === "gate" && ownerState(b.owner).gateOpen) ctx.globalAlpha = 0.7;
+      height = drawAnchored(sprite, p.x, footY, width);
+      ctx.globalAlpha = 1;
+      if (b.type === "gate") {
+        ctx.fillStyle = ownerState(b.owner).gateOpen ? "#9be7ea" : "#f0c27a";
+        ctx.font = "10px sans-serif";
+        ctx.fillText(ownerState(b.owner).gateOpen ? "OPEN" : "SEALED", p.x - 16, footY + 12);
+      }
+    } else if (b.type === "wall") {
       const faction = factionOf(b.owner);
       height = faction === "wardens" ? 40 : faction === "deepcut" ? 22 : 26;
       drawPrism(b.tx, b.ty, 1, 1, height, "#4e5256", tone.wall, selected ? "#f0e2c4" : tone.wallTop);
@@ -1635,6 +1911,27 @@
     const faction = factionOf(u.owner);
     const hull = friendly ? (faction === "deepcut" ? "#8a6d52" : faction === "signal" ? "#d5e2e6" : "#c5c0a8") : "#c46a5c";
     const accent = friendly ? (faction === "signal" ? "#4fd2d8" : faction === "deepcut" ? "#c4843a" : "#e0a24a") : "#d45a4a";
+    const sprite = spriteFor(unitSpriteName(u), !friendly);
+    if (sprite) {
+      if (selected && sprites["fx-ring"]) {
+        ctx.globalAlpha = 0.75;
+        ctx.drawImage(sprites["fx-ring"], p.x - 28, p.y - 8, 56, 28);
+        ctx.globalAlpha = 1;
+      }
+      const width = u.type === "line" ? 72 : u.type === "convoy" || u.type === "hauler" ? 66 : 60;
+      const height = drawAnchored(sprite, p.x, p.y + 14, width);
+      if (selected) {
+        ctx.strokeStyle = "#f0e2c4";
+        ctx.strokeRect(p.x - width / 2 - 2, p.y + 14 - height - 2, width + 4, height + 4);
+      }
+      if (u.hp < u.maxHp) {
+        ctx.fillStyle = "#222";
+        ctx.fillRect(p.x - 12, p.y + 8 - height, 24, 3);
+        ctx.fillStyle = "#7dce82";
+        ctx.fillRect(p.x - 12, p.y + 8 - height, 24 * (u.hp / u.maxHp), 3);
+      }
+      return;
+    }
     ctx.fillStyle = "#141614";
     ctx.fillRect(p.x - 16, p.y + 6, 32, 6);
     ctx.fillStyle = hull;
@@ -1979,6 +2276,7 @@
     missionComplete,
   };
 
+  loadSprites();
   resize();
   bind();
   blankState("Choose a mission.");
