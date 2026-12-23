@@ -1246,31 +1246,58 @@
     }
   }
 
-  function drawBlock(tx, ty, w, h, height, color, top) {
-    const p = isoToScreen(tx, ty + h);
-    const hw = (TILE_W / 2) * ((w + h) / 2);
-    ctx.fillStyle = color;
+  function isoPoly(points, fill, stroke) {
     ctx.beginPath();
-    ctx.moveTo(p.x, p.y - height);
-    ctx.lineTo(p.x + hw, p.y + (TILE_H / 2) * ((w + h) / 2) - height);
-    ctx.lineTo(p.x + hw, p.y + (TILE_H / 2) * ((w + h) / 2));
-    ctx.lineTo(p.x, p.y);
+    ctx.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i += 1) ctx.lineTo(points[i].x, points[i].y);
     ctx.closePath();
+    ctx.fillStyle = fill;
     ctx.fill();
-    ctx.fillStyle = top;
-    ctx.beginPath();
-    const topP = isoToScreen(tx + w / 2, ty + h / 2);
-    ctx.moveTo(topP.x, topP.y - height - 8);
-    ctx.lineTo(topP.x + (TILE_W / 2) * w * 0.7, topP.y - height + 4);
-    ctx.lineTo(topP.x, topP.y - height + 14);
-    ctx.lineTo(topP.x - (TILE_W / 2) * w * 0.7, topP.y - height + 4);
-    ctx.closePath();
-    ctx.fill();
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.stroke();
+    }
+  }
+
+  function drawPrism(tx, ty, w, h, height, left, right, top) {
+    const n = isoToScreen(tx, ty);
+    const e = isoToScreen(tx + w, ty);
+    const s = isoToScreen(tx + w, ty + h);
+    const west = isoToScreen(tx, ty + h);
+    isoPoly([
+      { x: west.x, y: west.y - height },
+      { x: s.x, y: s.y - height },
+      { x: s.x, y: s.y },
+      { x: west.x, y: west.y },
+    ], left);
+    isoPoly([
+      { x: s.x, y: s.y - height },
+      { x: e.x, y: e.y - height },
+      { x: e.x, y: e.y },
+      { x: s.x, y: s.y },
+    ], right);
+    isoPoly([
+      { x: n.x, y: n.y - height },
+      { x: e.x, y: e.y - height },
+      { x: s.x, y: s.y - height },
+      { x: west.x, y: west.y - height },
+    ], top, "rgba(0,0,0,0.25)");
+  }
+
+  function factionTone(owner) {
+    const faction = ownerState(owner).faction || "wardens";
+    if (faction === "deepcut") return { wall: "#6d5644", wallTop: "#8a6d52", accent: "#c4843a", hall: "#5a4638" };
+    if (faction === "signal") return { wall: "#8ea0a6", wallTop: "#d5e2e6", accent: "#4fd2d8", hall: "#3d7f88" };
+    return { wall: "#6d7174", wallTop: "#9aa0a4", accent: "#b86a32", hall: "#3a6d74" };
   }
 
   function render() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = "#1a2220";
+    const sky = ctx.createLinearGradient(0, 0, 0, canvas.height);
+    sky.addColorStop(0, "#1a1410");
+    sky.addColorStop(0.45, "#14181a");
+    sky.addColorStop(1, "#0c1012");
+    ctx.fillStyle = sky;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     if (!state || state.mode === "menu") return;
 
@@ -1278,22 +1305,40 @@
       for (let x = 0; x < MAP_W; x += 1) {
         const p = isoToScreen(x, y);
         const tile = state.tiles[y][x];
-        let fill = tile.kind === "river" || tile.kind === "canal" ? "#2b5d6a" : tile.kind === "bridge" ? "#8a7350" : tile.kind === "tunnel" ? "#c4a46a" : tile.kind === "mountain" ? "#5c5852" : tile.kind === "dirt" ? "#4a4638" : "#3d4a38";
-      ctx.lineWidth = 1;
-        if ((x + y) % 2 === 0 && tile.kind !== "river" && tile.kind !== "canal" && tile.kind !== "bridge") fill = tile.kind === "mountain" ? "#6a6560" : tile.kind === "dirt" ? "#524c3c" : "#445240";
-        drawDiamond(p.x, p.y, fill, "rgba(0,0,0,0.12)");
+        let fill = "#3a4036";
+        if (tile.kind === "river" || tile.kind === "canal") fill = (x + y) % 2 ? "#1d4652" : "#245664";
+        else if (tile.kind === "bridge") fill = "#7a6548";
+        else if (tile.kind === "tunnel") fill = "#b08958";
+        else if (tile.kind === "mountain") fill = (x + y) % 2 ? "#4a4742" : "#5a564f";
+        else if (tile.kind === "dirt") fill = (x + y) % 2 ? "#4a4336" : "#554c3c";
+        else fill = (x + y) % 2 ? "#343b32" : "#3d4638";
+        drawDiamond(p.x, p.y, fill, "rgba(0,0,0,0.18)");
+        if (tile.kind === "mountain") {
+          ctx.fillStyle = "rgba(20,18,16,0.28)";
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y - 8);
+          ctx.lineTo(p.x + 10, p.y + 8);
+          ctx.lineTo(p.x - 10, p.y + 8);
+          ctx.closePath();
+          ctx.fill();
+        }
       }
     }
 
     for (const node of state.nodes) {
       const p = isoToScreen(node.tx + 0.5, node.ty + 0.5);
-      ctx.fillStyle = node.kind === "cells" ? "#e0c15a" : node.kind === "cores" ? "#9ad7ff" : "#c4b49a";
+      ctx.fillStyle = "#2a2c28";
       ctx.beginPath();
-      ctx.arc(p.x, p.y + 8, 8, 0, Math.PI * 2);
+      ctx.ellipse(p.x, p.y + 12, 14, 7, 0, 0, Math.PI * 2);
       ctx.fill();
+      ctx.fillStyle = node.kind === "cells" ? "#e0c15a" : node.kind === "cores" ? "#7fd4ea" : "#b7a48a";
+      ctx.fillRect(p.x - 8, p.y - 2, 7, 12);
+      ctx.fillRect(p.x + 1, p.y + 1, 7, 9);
+      ctx.fillStyle = node.kind === "cores" ? "#d7fbff" : "#fff4d2";
+      ctx.fillRect(p.x - 6, p.y, 3, 6);
       ctx.fillStyle = "#f4efe4";
-      ctx.font = "11px sans-serif";
-      ctx.fillText(node.kind === "cells" ? "CELL" : node.kind === "cores" ? "CORE" : "METAL", p.x - 14, p.y - 4);
+      ctx.font = "10px sans-serif";
+      ctx.fillText(node.kind === "cells" ? "CELL" : node.kind === "cores" ? "CORE" : "METAL", p.x - 14, p.y - 2);
     }
 
     const drawables = [
@@ -1330,43 +1375,95 @@
   function drawBuilding(b) {
     const spec = BUILD[b.type];
     const selected = state.selected.includes(b.id);
-    let color = spec.color;
-    let top = "#d9d0c2";
-    let height = b.type === "wall" || b.type === "gate" ? 30 : 16;
-    if (b.type === "seat") {
-      height = 28;
-      top = "#f0c27a";
-    }
-    if (b.type === "hall") {
-      height = 26;
-      top = "#7fe0e4";
-    }
-    if (isHostile(cmd(), b.owner)) {
-      color = shade(color, -18);
-      top = "#c9b0a8";
-    } else if (b.owner === "ally") {
-      top = "#d7e0b0";
-    }
-    if (b.type === "gate") {
-      const open = ownerState(b.owner).gateOpen;
-      top = open ? "#f0c27a" : "#8a6230";
-      height = open ? 10 : 24;
-    }
-    drawBlock(b.tx, b.ty, spec.w, spec.h, height, color, selected ? "#fff3d0" : top);
+    const tone = factionTone(b.owner);
     const p = isoToScreen(b.tx + spec.w / 2, b.ty + spec.h / 2);
+    let height = 18;
+
+    if (b.type === "wall") {
+      height = 34;
+      drawPrism(b.tx, b.ty, 1, 1, height, "#4e5256", tone.wall, selected ? "#f0e2c4" : tone.wallTop);
+      ctx.fillStyle = tone.accent;
+      ctx.fillRect(p.x - 3, p.y - height + 6, 6, 16);
+      ctx.fillStyle = "rgba(224,162,74,0.85)";
+      ctx.fillRect(p.x - 8, p.y - 8, 4, 3);
+      ctx.fillRect(p.x + 4, p.y - 8, 4, 3);
+    } else if (b.type === "gate") {
+      const open = ownerState(b.owner).gateOpen;
+      height = open ? 22 : 42;
+      drawPrism(b.tx, b.ty, 1, 1, height, "#4a3420", "#6a4a28", selected ? "#f0e2c4" : "#d0923e");
+      ctx.fillStyle = open ? "rgba(240,194,122,0.35)" : "#2a1c10";
+      ctx.fillRect(p.x - 10, p.y - height + 10, 20, open ? 8 : 24);
+      ctx.strokeStyle = "#f0c27a";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y - 6, 7, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = "#f0c27a";
+      ctx.fillRect(p.x - 12, p.y - height - 4, 5, 8);
+      ctx.fillRect(p.x + 7, p.y - height - 4, 5, 8);
+    } else if (b.type === "seat") {
+      height = 34;
+      drawPrism(b.tx, b.ty, 2, 2, height, "#3f3428", "#5c4a38", selected ? "#f0e2c4" : "#8a7358");
+      ctx.fillStyle = "#2a241c";
+      ctx.fillRect(p.x - 10, p.y - height + 8, 20, 10);
+      ctx.fillStyle = "#e0a24a";
+      ctx.beginPath();
+      ctx.arc(p.x, p.y - height + 2, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#f0c27a";
+      ctx.fillRect(p.x - 14, p.y - 6, 6, 4);
+      ctx.fillRect(p.x + 8, p.y - 6, 6, 4);
+    } else if (b.type === "hall" || b.type === "datacenter") {
+      height = b.type === "hall" ? 28 : 32;
+      drawPrism(b.tx, b.ty, 2, 2, height, "#2c4448", tone.hall, selected ? "#f0e2c4" : "#6f9aa0");
+      ctx.fillStyle = "rgba(79,210,216,0.85)";
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y - height + 2, 16, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (b.type === "turret") {
+      height = 16;
+      drawPrism(b.tx, b.ty, 1, 1, height, "#3e464c", "#59646c", selected ? "#f0e2c4" : "#7d8a92");
+      ctx.fillStyle = "#cfd6da";
+      ctx.fillRect(p.x - 2, p.y - height - 8, 4, 12);
+      ctx.fillRect(p.x - 1, p.y - height - 10, 12, 3);
+    } else if (b.type === "mast" || b.type === "fiber") {
+      height = 12;
+      drawPrism(b.tx, b.ty, 1, 1, height, "#4a4034", "#6a5844", "#8a7358");
+      ctx.strokeStyle = b.type === "fiber" ? "#4fd2d8" : "#e0a24a";
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y - 4);
+      ctx.lineTo(p.x, p.y - 28);
+      ctx.stroke();
+      ctx.fillStyle = b.type === "fiber" ? "#4fd2d8" : "#e0a24a";
+      ctx.fillRect(p.x - 3, p.y - 32, 6, 6);
+    } else if (b.type === "yard") {
+      height = 16;
+      drawPrism(b.tx, b.ty, 2, 2, height, "#4a4034", "#655848", selected ? "#f0e2c4" : "#8a7a62");
+      ctx.strokeStyle = "#c4b49a";
+      ctx.strokeRect(p.x - 12, p.y - height - 2, 24, 10);
+      ctx.fillStyle = "#e0a24a";
+      ctx.fillRect(p.x - 2, p.y - height - 10, 4, 12);
+    } else {
+      height = 20;
+      const top = b.type === "bank" ? "#d2b15a" : b.type === "vault" ? "#7fd4ea" : "#b7a48a";
+      drawPrism(b.tx, b.ty, spec.w, spec.h, height, "#4a463c", "#6a6458", selected ? "#f0e2c4" : top);
+      ctx.fillStyle = top;
+      ctx.fillRect(p.x - 6, p.y - height - 6, 12, 6);
+    }
+
     if (b.type === "hall" || b.type === "datacenter" || b.type === "fiber") {
       const grade = techGrade(b.owner);
       ctx.fillStyle = "#4fd2d8";
-      ctx.fillRect(p.x - 10, p.y - height - 18, 6 * Math.max(1, grade), 4);
+      ctx.fillRect(p.x - 10, p.y - height - 22, 6 * Math.max(1, grade), 4);
       ctx.fillStyle = "#d7ffff";
       ctx.font = "10px sans-serif";
-      ctx.fillText(`G${Math.max(1, grade)}`, p.x - 7, p.y - height - 22);
+      ctx.fillText(`G${Math.max(1, grade)}`, p.x - 7, p.y - height - 26);
     }
     if (b.hp < b.maxHp) {
       ctx.fillStyle = "#222";
-      ctx.fillRect(p.x - 14, p.y - height - 10, 28, 4);
-      ctx.fillStyle = b.owner === "player" ? "#7dce82" : "#d45a4a";
-      ctx.fillRect(p.x - 14, p.y - height - 10, 28 * (b.hp / b.maxHp), 4);
+      ctx.fillRect(p.x - 14, p.y - height - 12, 28, 4);
+      ctx.fillStyle = !isHostile(cmd(), b.owner) ? "#7dce82" : "#d45a4a";
+      ctx.fillRect(p.x - 14, p.y - height - 12, 28 * (b.hp / b.maxHp), 4);
     }
   }
 
@@ -1382,26 +1479,40 @@
     const p = isoToScreen(u.x, u.y);
     const selected = state.selected.includes(u.id);
     const friendly = !isHostile(cmd(), u.owner);
-    ctx.fillStyle = friendly ? "#d7c4a3" : "#c46a5c";
-    if (u.type === "hauler" || u.type === "convoy") ctx.fillStyle = friendly ? "#e0a24a" : "#b56a60";
-    if (u.type === "line") ctx.fillStyle = friendly ? "#8f9aa0" : "#a85a52";
-    ctx.beginPath();
-    ctx.ellipse(p.x, p.y + 6, u.type === "line" ? 14 : 11, 7, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = friendly ? "#e0a24a" : "#d45a4a";
-    ctx.fillRect(p.x - 4, p.y - 8, 8, 10);
-    ctx.fillStyle = "#f4efe4";
-    ctx.font = "11px sans-serif";
-    ctx.fillText(u.type === "hauler" ? "H" : u.type === "convoy" ? "C" : u.type === "ugv" ? "U" : "L", p.x - 4, p.y - 12);
+    const hull = friendly ? "#6d7368" : "#7a4a44";
+    const accent = friendly ? "#e0a24a" : "#d45a4a";
+    ctx.fillStyle = "#141614";
+    ctx.fillRect(p.x - 16, p.y + 6, 32, 6);
+    ctx.fillStyle = hull;
+    if (u.type === "line") {
+      ctx.fillRect(p.x - 16, p.y - 6, 32, 13);
+      ctx.fillStyle = "#8d9690";
+      ctx.fillRect(p.x - 6, p.y - 14, 13, 9);
+      ctx.fillStyle = accent;
+      ctx.fillRect(p.x + 5, p.y - 11, 16, 3);
+    } else if (u.type === "ugv") {
+      ctx.fillRect(p.x - 13, p.y - 4, 26, 11);
+      ctx.fillStyle = "#8d9690";
+      ctx.fillRect(p.x - 5, p.y - 11, 10, 7);
+      ctx.fillStyle = accent;
+      ctx.fillRect(p.x + 3, p.y - 9, 10, 2);
+    } else {
+      ctx.fillStyle = friendly ? "#b08958" : "#8a5348";
+      ctx.fillRect(p.x - 14, p.y - 6, 28, 13);
+      ctx.fillStyle = accent;
+      ctx.fillRect(p.x - 8, p.y - 12, 16, 6);
+      ctx.fillStyle = "#2a241c";
+      ctx.fillRect(p.x - 4, p.y - 2, 8, 6);
+    }
     if (selected) {
-      ctx.strokeStyle = "#fff3d0";
-      ctx.strokeRect(p.x - 12, p.y - 10, 24, 22);
+      ctx.strokeStyle = "#f0e2c4";
+      ctx.strokeRect(p.x - 18, p.y - 16, 36, 30);
     }
     if (u.hp < u.maxHp) {
       ctx.fillStyle = "#222";
-      ctx.fillRect(p.x - 12, p.y - 14, 24, 3);
+      ctx.fillRect(p.x - 12, p.y - 16, 24, 3);
       ctx.fillStyle = "#7dce82";
-      ctx.fillRect(p.x - 12, p.y - 14, 24 * (u.hp / u.maxHp), 3);
+      ctx.fillRect(p.x - 12, p.y - 16, 24 * (u.hp / u.maxHp), 3);
     }
   }
 
@@ -1466,7 +1577,7 @@
   }
 
   function resize() {
-    canvas.width = Math.max(640, window.innerWidth - 280);
+    canvas.width = Math.max(640, window.innerWidth - 300);
     canvas.height = window.innerHeight;
   }
 
