@@ -36,6 +36,7 @@
     hauler: { name: "Hauler", hp: 70, speed: 2.4, range: 0, dmg: 0, costCells: 10, costMetals: 6 },
     ugv: { name: "Light UGV", hp: 110, speed: 3.1, range: 3.4, dmg: 14, costCells: 12, costMetals: 10 },
     line: { name: "Line vehicle", hp: 190, speed: 2.3, range: 4.2, dmg: 24, costCells: 18, costMetals: 16 },
+    convoy: { name: "Relay convoy", hp: 80, speed: 1.5, range: 0, dmg: 0, costCells: 0, costMetals: 0 },
   };
 
   const keys = new Set();
@@ -820,6 +821,10 @@
       else moveAlong(unit, dt);
       return;
     }
+    if (unit.type === "convoy") {
+      moveAlong(unit, dt);
+      return;
+    }
 
     unit.cooldown = Math.max(0, unit.cooldown - dt);
     let target = unit.targetId ? findTarget(unit.targetId) : null;
@@ -1095,15 +1100,39 @@
     if (!state.teams) return;
     const playerSeat = state.buildings.find((b) => b.owner === "player" && b.type === "seat");
     const allySeat = state.buildings.find((b) => b.owner === "ally" && b.type === "seat");
-    if (!playerSeat || !allySeat || !state.player.gateOpen || !ownerState("ally").gateOpen) return;
-    state.convoy = (state.convoy || 0) + dt;
-    if (state.convoy < 8) return;
-    state.convoy = 0;
-    state.player.cells += 4;
-    state.player.metals += 3;
-    ownerState("ally").cells += 4;
-    ownerState("ally").metals += 3;
-    if (!state.drill) state.message = "Relay convoy arrived. Both allied seats gained stockpile.";
+    if (!playerSeat || !allySeat) return;
+    let convoy = state.units.find((u) => u.type === "convoy" && u.owner === "player");
+    const gatesOpen = state.player.gateOpen && ownerState("ally").gateOpen;
+    if (!convoy) {
+      state.convoy = (state.convoy || 0) + dt;
+      if (!gatesOpen || state.convoy < 4 || state.player.cells < 6) return;
+      state.convoy = 0;
+      state.player.cells -= 4;
+      const gate = state.buildings.find((b) => b.owner === "player" && b.type === "gate") || playerSeat;
+      convoy = addUnit("player", "convoy", gate.tx + 0.5, gate.ty + 0.5);
+      convoy.order = "convoy";
+      convoy.leg = "to-ally";
+      setPath(convoy, allySeat.tx + 1, allySeat.ty + 1);
+      if (!state.drill) state.message = "Relay convoy leaving for the allied seat.";
+      return;
+    }
+    if (!gatesOpen) {
+      convoy.path = [];
+      return;
+    }
+    const dest = convoy.leg === "to-ally" ? allySeat : playerSeat;
+    if (dist(convoy, targetPos(dest)) < 2.2) {
+      state.player.cells += 3;
+      state.player.metals += 2;
+      ownerState("ally").cells += 3;
+      ownerState("ally").metals += 2;
+      convoy.leg = convoy.leg === "to-ally" ? "to-player" : "to-ally";
+      const next = convoy.leg === "to-ally" ? allySeat : playerSeat;
+      setPath(convoy, next.tx + 1, next.ty + 1);
+      if (!state.drill) state.message = "Relay convoy arrived. Both allied seats gained stockpile.";
+    } else if (!convoy.path.length) {
+      setPath(convoy, dest.tx + 1, dest.ty + 1);
+    }
   }
 
   function updateDrill(dt) {
@@ -1354,7 +1383,7 @@
     const selected = state.selected.includes(u.id);
     const friendly = !isHostile(cmd(), u.owner);
     ctx.fillStyle = friendly ? "#d7c4a3" : "#c46a5c";
-    if (u.type === "hauler") ctx.fillStyle = friendly ? "#c2b08a" : "#b56a60";
+    if (u.type === "hauler" || u.type === "convoy") ctx.fillStyle = friendly ? "#e0a24a" : "#b56a60";
     if (u.type === "line") ctx.fillStyle = friendly ? "#8f9aa0" : "#a85a52";
     ctx.beginPath();
     ctx.ellipse(p.x, p.y + 6, u.type === "line" ? 14 : 11, 7, 0, 0, Math.PI * 2);
@@ -1363,7 +1392,7 @@
     ctx.fillRect(p.x - 4, p.y - 8, 8, 10);
     ctx.fillStyle = "#f4efe4";
     ctx.font = "11px sans-serif";
-    ctx.fillText(u.type === "hauler" ? "H" : u.type === "ugv" ? "U" : "L", p.x - 4, p.y - 12);
+    ctx.fillText(u.type === "hauler" ? "H" : u.type === "convoy" ? "C" : u.type === "ugv" ? "U" : "L", p.x - 4, p.y - 12);
     if (selected) {
       ctx.strokeStyle = "#fff3d0";
       ctx.strokeRect(p.x - 12, p.y - 10, 24, 22);
