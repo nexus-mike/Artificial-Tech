@@ -39,6 +39,60 @@
     convoy: { name: "Relay convoy", hp: 80, speed: 1.5, range: 0, dmg: 0, costCells: 0, costMetals: 0 },
   };
 
+  const FACTION = {
+    wardens: {
+      name: "Holdfast Wardens",
+      doctrine: "Thick walls, heavy gates, slow strong defense.",
+      wallHp: 210,
+      gateHp: 260,
+      wallMetals: 10,
+      gateMetals: 14,
+      unitHp: 1.28,
+      unitSpeed: 0.82,
+      unitDmg: 1.12,
+      turretDmg: 1.25,
+      techDiscount: 0,
+      gradeBonus: 0,
+      ugvName: "Bastion UGV",
+      lineName: "Gate tank",
+      wallName: "Ceramic wall",
+    },
+    deepcut: {
+      name: "Deepcut",
+      doctrine: "Thin industrial walls, bore rigs, tunnels, and faster crawlers.",
+      wallHp: 78,
+      gateHp: 108,
+      wallMetals: 5,
+      gateMetals: 8,
+      unitHp: 0.92,
+      unitSpeed: 1.18,
+      unitDmg: 1,
+      turretDmg: 0.95,
+      techDiscount: 0,
+      gradeBonus: 0,
+      ugvName: "Crawler",
+      lineName: "Demolition rig",
+      wallName: "Sheet wall",
+    },
+    signal: {
+      name: "Signal Compact",
+      doctrine: "Fragile glass walls, faster tech, sharper models.",
+      wallHp: 88,
+      gateHp: 118,
+      wallMetals: 6,
+      gateMetals: 9,
+      unitHp: 0.84,
+      unitSpeed: 1.22,
+      unitDmg: 0.92,
+      turretDmg: 0.88,
+      techDiscount: 4,
+      gradeBonus: 0.12,
+      ugvName: "Hover drone",
+      lineName: "Rail platform",
+      wallName: "Glass wall",
+    },
+  };
+
   const keys = new Set();
   let nextId = 1;
   let state = null;
@@ -149,16 +203,28 @@
     }
   }
 
+  function factionOf(owner) {
+    return ownerState(owner).faction || state.faction || "wardens";
+  }
+
+  function factionSpec(owner) {
+    return FACTION[factionOf(owner)] || FACTION.wardens;
+  }
+
   function addBuilding(owner, type, tx, ty) {
     const spec = BUILD[type];
+    const faction = factionSpec(owner);
+    let hp = spec.hp;
+    if (type === "wall") hp = faction.wallHp;
+    if (type === "gate") hp = faction.gateHp;
     const building = {
       id: uid(),
       owner,
       type,
       tx,
       ty,
-      hp: spec.hp,
-      maxHp: spec.hp,
+      hp,
+      maxHp: hp,
       cooldown: 0,
     };
     state.buildings.push(building);
@@ -168,14 +234,20 @@
 
   function addUnit(owner, type, x, y) {
     const spec = UNIT[type];
+    const faction = factionSpec(owner);
+    const combat = type === "ugv" || type === "line";
+    const hp = Math.round(spec.hp * (combat ? faction.unitHp : type === "hauler" && factionOf(owner) === "deepcut" ? 1.1 : 1));
     const unit = {
       id: uid(),
       owner,
       type,
       x,
       y,
-      hp: spec.hp,
-      maxHp: spec.hp,
+      hp,
+      maxHp: hp,
+      speed: spec.speed * (combat || type === "hauler" ? faction.unitSpeed : 1),
+      dmg: spec.dmg * (combat ? faction.unitDmg : 1),
+      range: spec.range,
       path: [],
       order: "idle",
       targetId: 0,
@@ -208,7 +280,9 @@
     addBuilding(owner, "yardmetal", ox + 7, oy + 6);
     addBuilding(owner, "vault", ox + 5, oy + 6);
     addBuilding(owner, "mast", ox + 2, oy + 2);
-    addBuilding(owner, "turret", ox + 7, oy + 4);
+    const faction = ownerState(owner).faction || "wardens";
+    if (faction !== "deepcut") addBuilding(owner, "turret", ox + 7, oy + 4);
+    if (faction === "wardens") addBuilding(owner, "turret", ox + 1, oy + 4);
 
     for (let i = 0; i < size; i += 1) {
       for (const [tx, ty] of [
@@ -231,17 +305,11 @@
       state.buildings = state.buildings.filter((b) => b.id !== wall.id);
     }
     addBuilding(owner, "gate", gatePos.tx, gatePos.ty);
-    const faction = ownerState(owner).faction || "wardens";
-    if (faction !== "wardens") {
-      for (const wall of state.buildings.filter((b) => b.owner === owner && (b.type === "wall" || b.type === "gate"))) {
-        wall.maxHp = faction === "deepcut" ? 90 : 100;
-        wall.hp = wall.maxHp;
-      }
-    }
 
     addUnit(owner, "hauler", ox + 4.4, oy + 5.4);
     addUnit(owner, "hauler", ox + 3.6, oy + 5.6);
     addUnit(owner, "hauler", ox + 4.8, oy + 4.6);
+    if (faction === "deepcut") addUnit(owner, "hauler", ox + 3.2, oy + 4.8);
     const ugv = addUnit(owner, "ugv", ox + 5.3, oy + 5.2);
     const line = addUnit(owner, "line", ox + 4.5, oy + 7.3);
     ugv.order = "hold";
@@ -264,7 +332,7 @@
       cam: { x: 640, y: 80 },
       selected: [],
       buildMode: "",
-      player: { cells: 48, metals: 44, cores: 8, gateOpen: true, fire: true, sentry: false, harvestedCells: 0, harvestedMetals: 0, harvestedCores: 0 },
+      player: { cells: 48, metals: 44, cores: 8, gateOpen: true, fire: true, sentry: false, harvestedCells: 0, harvestedMetals: 0, harvestedCores: 0, faction: "wardens" },
       enemy: { cells: 28, metals: 22, cores: 6, gateOpen: true, fire: true, think: 0, wave: 0, faction: "wardens" },
       bags: {},
       seats: ["enemy"],
@@ -329,6 +397,7 @@
       placeFort(owner, ox, oy, gate);
       if (bag.faction === "signal") {
         addBuilding(owner, "datacenter", ox + 5, oy + 4);
+        bag.sentry = true;
       }
     }
     if (state.enemy) state.bags.enemy = state.enemy;
@@ -669,6 +738,10 @@
     return state.units.filter((u) => u.owner === owner && u.hp > 0);
   }
 
+  function livingBuildings(owner, type) {
+    return state.buildings.filter((b) => b.owner === owner && b.type === type && b.hp > 0).length;
+  }
+
   function findTarget(id) {
     return state.units.find((u) => u.id === id) || state.buildings.find((b) => b.id === id) || null;
   }
@@ -803,7 +876,7 @@
     if (!unit.path.length) return;
     const dest = unit.path[0];
     const d = dist(unit, dest);
-    const step = spec.speed * dt;
+    const step = (unit.speed || spec.speed) * dt;
     if (d <= step) {
       unit.x = dest.x;
       unit.y = dest.y;
@@ -838,7 +911,7 @@
       if (dist(unit, pos) <= range) {
         unit.path = [];
         if (unit.cooldown <= 0) {
-          fireAt(unit, target, UNIT[unit.type].dmg * gradeBonus(unit.owner));
+          fireAt(unit, target, (unit.dmg || UNIT[unit.type].dmg) * gradeBonus(unit.owner));
           unit.cooldown = unit.type === "line" ? 0.7 : 0.5;
         }
       } else if (!unit.path.length) {
@@ -848,7 +921,7 @@
           if (fallback) {
             const fpos = targetPos(fallback);
             if (dist(unit, fpos) <= range && unit.cooldown <= 0) {
-              fireAt(unit, fallback, UNIT[unit.type].dmg);
+              fireAt(unit, fallback, unit.dmg || UNIT[unit.type].dmg);
               unit.cooldown = 0.6;
             } else {
               setPath(unit, fpos.x, fpos.y);
@@ -877,7 +950,7 @@
         }
       }
       if (best) {
-        fireAt(from, best, 16 * gradeBonus(turret.owner));
+        fireAt(from, best, 16 * gradeBonus(turret.owner) * factionSpec(turret.owner).turretDmg);
         turret.cooldown = 0.55;
       }
     }
@@ -915,7 +988,28 @@
   }
 
   function gradeBonus(owner) {
-    return 1 + Math.max(0, techGrade(owner) - 1) * 0.18;
+    return 1 + Math.max(0, techGrade(owner) - 1) * 0.18 + factionSpec(owner).gradeBonus;
+  }
+
+  function buildCost(owner, type) {
+    const spec = BUILD[type];
+    const faction = factionSpec(owner);
+    let cells = spec.cells || 0;
+    let metals = spec.metals || 0;
+    let cores = spec.cores || 0;
+    if (type === "wall") metals = faction.wallMetals;
+    if (type === "gate") metals = faction.gateMetals;
+    if ((type === "datacenter" || type === "fiber") && faction.techDiscount) {
+      cores = Math.max(4, cores - faction.techDiscount);
+    }
+    return { cells, metals, cores };
+  }
+
+  function unitLabel(owner, type) {
+    const faction = factionSpec(owner);
+    if (type === "ugv") return faction.ugvName;
+    if (type === "line") return faction.lineName;
+    return UNIT[type].name;
   }
 
   function tryTrain(owner, type) {
@@ -939,7 +1033,7 @@
     addUnit(owner, type, spawn.x + 0.5, spawn.y + 0.5);
     if (isHuman(owner)) {
       if (owner === "player" && (type === "ugv" || type === "line")) state.trained[type] += 1;
-      state.message = `${spec.name} leaves the yard.`;
+      state.message = `${unitLabel(owner, type)} leaves the yard.`;
     }
     return true;
   }
@@ -969,7 +1063,8 @@
       if (isHuman(owner)) state.message = "Raise a datacenter before fiber.";
       return false;
     }
-    if (!canPay(owner, spec.cells, spec.metals, spec.cores || 0)) {
+    const cost = buildCost(owner, type);
+    if (!canPay(owner, cost.cells, cost.metals, cost.cores)) {
       if (isHuman(owner)) state.message = "Not enough stockpile to build that.";
       return false;
     }
@@ -986,9 +1081,9 @@
       if (isHuman(owner)) state.message = "The command seat is already placed.";
       return false;
     }
-    pay(owner, spec.cells, spec.metals, spec.cores || 0);
+    pay(owner, cost.cells, cost.metals, cost.cores);
     addBuilding(owner, type, tx, ty);
-    if (isHuman(owner)) state.message = `${BUILD[type].name} raised.`;
+    if (isHuman(owner)) state.message = `${type === "wall" ? factionSpec(owner).wallName : BUILD[type].name} raised.`;
     return true;
   }
 
@@ -1058,7 +1153,8 @@
     }
     ai.gateOpen = true;
 
-    if (ai.metals >= 8 && Math.random() < 0.35) {
+    const wallChance = factionOf(owner) === "wardens" ? 0.55 : factionOf(owner) === "deepcut" ? 0.28 : 0.18;
+    if (ai.metals >= factionSpec(owner).wallMetals && Math.random() < wallChance) {
       const seat = state.buildings.find((b) => b.owner === owner && b.type === "seat");
       if (seat) {
         const tx = seat.tx + Math.floor(Math.random() * 9) - 3;
@@ -1066,19 +1162,27 @@
         tryBuild(owner, "wall", tx, ty);
       }
     }
+    if (factionOf(owner) === "wardens" && livingBuildings(owner, "turret") < 3 && canPay(owner, 8, 10)) {
+      const seat = state.buildings.find((b) => b.owner === owner && b.type === "seat");
+      if (seat) tryBuild(owner, "turret", seat.tx + 4, seat.ty + 2);
+    }
+    if (factionOf(owner) === "deepcut" && !state.drill && state.time > 18) tryDrill(owner);
 
     if (livingUnits(owner).filter((u) => u.type !== "hauler").length < 4) {
       if (canPay(owner, 18, 16)) tryTrain(owner, "line");
       else if (canPay(owner, 12, 10)) tryTrain(owner, "ugv");
     }
-    if (livingUnits(owner).filter((u) => u.type === "hauler").length < 3 && canPay(owner, 10, 6)) {
+    const haulerCap = factionOf(owner) === "deepcut" ? 4 : 3;
+    if (livingUnits(owner).filter((u) => u.type === "hauler").length < haulerCap && canPay(owner, 10, 6)) {
       tryTrain(owner, "hauler");
     }
-    if (techGrade(owner) < 2 && canPay(owner, 8, 12, 10)) {
+    const dcCost = buildCost(owner, "datacenter");
+    if (techGrade(owner) < 2 && canPay(owner, dcCost.cells, dcCost.metals, dcCost.cores)) {
       const hall = state.buildings.find((b) => b.owner === owner && b.type === "hall");
       if (hall) tryBuild(owner, "datacenter", hall.tx - 3, hall.ty + 3);
     }
-    if (techGrade(owner) === 2 && canPay(owner, 6, 14, 16)) {
+    const fiberCost = buildCost(owner, "fiber");
+    if (techGrade(owner) === 2 && canPay(owner, fiberCost.cells, fiberCost.metals, fiberCost.cores)) {
       const dc = state.buildings.find((b) => b.owner === owner && b.type === "datacenter");
       if (dc) tryBuild(owner, "fiber", dc.tx, dc.ty + 2);
     }
@@ -1159,9 +1263,14 @@
     state.message = `Now commanding ${owner}.`;
   }
 
-  function tryDrill() {
-    if ((ownerState(cmd()).faction || state.faction) !== "deepcut") {
-      state.message = "Only Deepcut can drill mountain tunnels.";
+  function tryDrill(owner) {
+    if (typeof owner !== "string") owner = cmd();
+    if (factionOf(owner) !== "deepcut") {
+      if (isHuman(owner)) state.message = "Only Deepcut can drill mountain tunnels.";
+      return false;
+    }
+    if (state.drill) {
+      if (isHuman(owner)) state.message = "A bore is already underway.";
       return false;
     }
     const mountain = state.tiles.flatMap((row, y) => row.map((tile, x) => ({ tile, x, y }))).find((item) => item.tile.kind === "mountain");
@@ -1411,17 +1520,23 @@
     let height = 18;
 
     if (b.type === "wall") {
-      height = 34;
+      const faction = factionOf(b.owner);
+      height = faction === "wardens" ? 40 : faction === "deepcut" ? 22 : 26;
       drawPrism(b.tx, b.ty, 1, 1, height, "#4e5256", tone.wall, selected ? "#f0e2c4" : tone.wallTop);
       ctx.fillStyle = tone.accent;
-      ctx.fillRect(p.x - 3, p.y - height + 6, 6, 16);
-      ctx.fillStyle = "rgba(224,162,74,0.85)";
+      ctx.fillRect(p.x - 3, p.y - height + 6, 6, faction === "deepcut" ? 10 : 16);
+      ctx.fillStyle = faction === "signal" ? "rgba(79,210,216,0.85)" : "rgba(224,162,74,0.85)";
       ctx.fillRect(p.x - 8, p.y - 8, 4, 3);
       ctx.fillRect(p.x + 4, p.y - 8, 4, 3);
+      if (faction === "deepcut") {
+        ctx.fillStyle = "#5a4638";
+        ctx.fillRect(p.x - 10, p.y - 4, 8, 5);
+      }
     } else if (b.type === "gate") {
       const open = ownerState(b.owner).gateOpen;
-      height = open ? 22 : 42;
-      drawPrism(b.tx, b.ty, 1, 1, height, "#4a3420", "#6a4a28", selected ? "#f0e2c4" : "#d0923e");
+      const faction = factionOf(b.owner);
+      height = open ? (faction === "wardens" ? 26 : 18) : (faction === "wardens" ? 48 : faction === "deepcut" ? 28 : 32);
+      drawPrism(b.tx, b.ty, 1, 1, height, "#4a3420", "#6a4a28", selected ? "#f0e2c4" : tone.accent);
       ctx.fillStyle = open ? "rgba(240,194,122,0.35)" : "#2a1c10";
       ctx.fillRect(p.x - 10, p.y - height + 10, 20, open ? 8 : 24);
       ctx.strokeStyle = "#f0c27a";
@@ -1445,11 +1560,12 @@
       ctx.fillRect(p.x - 14, p.y - 6, 6, 4);
       ctx.fillRect(p.x + 8, p.y - 6, 6, 4);
     } else if (b.type === "hall" || b.type === "datacenter") {
-      height = b.type === "hall" ? 28 : 32;
-      drawPrism(b.tx, b.ty, 2, 2, height, "#2c4448", tone.hall, selected ? "#f0e2c4" : "#6f9aa0");
-      ctx.fillStyle = "rgba(79,210,216,0.85)";
+      const faction = factionOf(b.owner);
+      height = b.type === "hall" ? (faction === "signal" ? 22 : faction === "deepcut" ? 24 : 30) : (faction === "signal" ? 36 : 32);
+      drawPrism(b.tx, b.ty, 2, 2, height, "#2c4448", tone.hall, selected ? "#f0e2c4" : faction === "signal" ? "#d5e2e6" : "#6f9aa0");
+      ctx.fillStyle = faction === "deepcut" ? "rgba(196,132,58,0.8)" : "rgba(79,210,216,0.85)";
       ctx.beginPath();
-      ctx.ellipse(p.x, p.y - height + 2, 16, 8, 0, 0, Math.PI * 2);
+      ctx.ellipse(p.x, p.y - height + 2, faction === "signal" ? 18 : 16, 8, 0, 0, Math.PI * 2);
       ctx.fill();
     } else if (b.type === "turret") {
       height = 16;
@@ -1516,23 +1632,30 @@
     const p = isoToScreen(u.x, u.y);
     const selected = state.selected.includes(u.id);
     const friendly = !isHostile(cmd(), u.owner);
-    const hull = friendly ? "#c5c0a8" : "#c46a5c";
-    const accent = friendly ? "#e0a24a" : "#d45a4a";
+    const faction = factionOf(u.owner);
+    const hull = friendly ? (faction === "deepcut" ? "#8a6d52" : faction === "signal" ? "#d5e2e6" : "#c5c0a8") : "#c46a5c";
+    const accent = friendly ? (faction === "signal" ? "#4fd2d8" : faction === "deepcut" ? "#c4843a" : "#e0a24a") : "#d45a4a";
     ctx.fillStyle = "#141614";
     ctx.fillRect(p.x - 16, p.y + 6, 32, 6);
     ctx.fillStyle = hull;
     if (u.type === "line") {
-      ctx.fillRect(p.x - 16, p.y - 6, 32, 13);
-      ctx.fillStyle = "#8d9690";
-      ctx.fillRect(p.x - 6, p.y - 14, 13, 9);
+      const bodyH = faction === "wardens" ? 15 : faction === "signal" ? 10 : 12;
+      ctx.fillRect(p.x - 16, p.y - 6, 32, bodyH);
+      ctx.fillStyle = faction === "signal" ? "#9ad7dc" : "#8d9690";
+      ctx.fillRect(p.x - 6, p.y - 14, faction === "wardens" ? 15 : 13, 9);
       ctx.fillStyle = accent;
-      ctx.fillRect(p.x + 5, p.y - 11, 16, 3);
+      ctx.fillRect(p.x + 5, p.y - 11, faction === "signal" ? 18 : 16, 3);
     } else if (u.type === "ugv") {
-      ctx.fillRect(p.x - 13, p.y - 4, 26, 11);
-      ctx.fillStyle = "#8d9690";
+      ctx.fillRect(p.x - 13, p.y - 4, 26, faction === "signal" ? 8 : 11);
+      ctx.fillStyle = faction === "signal" ? "#9ad7dc" : "#8d9690";
       ctx.fillRect(p.x - 5, p.y - 11, 10, 7);
       ctx.fillStyle = accent;
       ctx.fillRect(p.x + 3, p.y - 9, 10, 2);
+      if (faction === "deepcut") {
+        ctx.fillStyle = "#5a4638";
+        ctx.fillRect(p.x - 14, p.y + 2, 6, 4);
+        ctx.fillRect(p.x + 8, p.y + 2, 6, 4);
+      }
     } else {
       ctx.fillStyle = friendly ? "#b08958" : "#8a5348";
       ctx.fillRect(p.x - 14, p.y - 6, 28, 13);
@@ -1574,13 +1697,25 @@
     document.getElementById("status-line").textContent = state.message;
     document.getElementById("mode-label").textContent = state.mode === "mission"
       ? `Mission ${state.missionId} · ${MISSIONS[state.missionId - 1].name}`
-      : `${state.faction || "wardens"} · ${state.teams ? "2v2" : "skirmish"}`;
+      : `${factionSpec(cmd()).name} · ${state.teams ? "2v2" : "skirmish"}`;
     if (state.mode === "mission") {
       document.getElementById("objective-line").textContent = MISSIONS[state.missionId - 1].brief;
     } else {
-      document.getElementById("panel-title").textContent = "Command seat";
-      document.getElementById("objective-line").textContent = "Destroy every enemy unit and the enemy seat.";
+      document.getElementById("panel-title").textContent = factionSpec(cmd()).name;
+      document.getElementById("objective-line").textContent = factionSpec(cmd()).doctrine;
     }
+    const wallBtn = document.querySelector('[data-build="wall"]');
+    const gateBtn = document.querySelector('[data-build="gate"]');
+    const dcBtn = document.querySelector('[data-build="datacenter"]');
+    const fiberBtn = document.querySelector('[data-build="fiber"]');
+    const ugvBtn = document.querySelector('[data-train="ugv"]');
+    const lineBtn = document.querySelector('[data-train="line"]');
+    if (wallBtn) wallBtn.innerHTML = `<b>${factionSpec(cmd()).wallName}</b><small>${factionSpec(cmd()).wallMetals} metals</small>`;
+    if (gateBtn) gateBtn.innerHTML = `<b>Gate</b><small>10 cells · ${factionSpec(cmd()).gateMetals} metals</small>`;
+    if (dcBtn) dcBtn.innerHTML = `<b>Datacenter</b><small>${buildCost(cmd(), "datacenter").cores} cores · 12 metals</small>`;
+    if (fiberBtn) fiberBtn.innerHTML = `<b>Fiber spine</b><small>${buildCost(cmd(), "fiber").cores} cores · 14 metals</small>`;
+    if (ugvBtn) ugvBtn.innerHTML = `<b>${factionSpec(cmd()).ugvName}</b><small>12 cells · 10 metals</small>`;
+    if (lineBtn) lineBtn.innerHTML = `<b>${factionSpec(cmd()).lineName}</b><small>18 cells · 16 metals</small>`;
     document.querySelectorAll("[data-build]").forEach((btn) => {
       btn.classList.toggle("hidden", !actionAllowed(btn.getAttribute("data-build")));
     });
@@ -1608,7 +1743,7 @@
       return;
     }
     box.innerHTML = sel.map((item) => {
-      const name = item.type && UNIT[item.type] ? UNIT[item.type].name : BUILD[item.type].name;
+      const name = item.type && UNIT[item.type] ? unitLabel(item.owner, item.type) : item.type === "wall" ? factionSpec(item.owner).wallName : BUILD[item.type].name;
       return `<div>${name} · ${item.owner} · ${Math.ceil(item.hp)} hp</div>`;
     }).join("");
   }
