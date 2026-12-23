@@ -101,9 +101,14 @@ html, body {
   color: var(--amber);
 }
 
-#status-line, #selection, .hint {
+#status-line, #selection, .hint, .objective {
   font-size: 13px;
   line-height: 1.4;
+}
+
+.objective {
+  color: var(--cyan);
+  min-height: 2.6em;
 }
 
 #status-line {
@@ -121,6 +126,7 @@ html, body {
 .actions {
   display: grid;
   gap: 8px;
+  margin: 12px 0;
 }
 
 button {
@@ -136,24 +142,43 @@ button {
 button:hover { border-color: var(--amber); }
 button small { display: block; }
 
-#end-screen {
+#menu-screen, #end-screen {
   position: absolute;
   inset: 0;
   z-index: 5;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(8, 10, 12, 0.72);
+  background: rgba(8, 10, 12, 0.78);
 }
 
-#end-screen.hidden { display: none; }
+#menu-screen.hidden, #end-screen.hidden, .hidden { display: none; }
 
-.end-card {
-  width: min(420px, 90vw);
+.menu-card, .end-card {
+  width: min(520px, 92vw);
+  max-height: 90vh;
+  overflow: auto;
   padding: 24px;
   background: #1c2329;
   border: 1px solid var(--amber);
 }
 
-.end-card h2 { margin-top: 0; color: var(--amber); }
-.end-card button { width: 100%; text-align: center; }
+.menu-card h1, .end-card h2 { margin-top: 0; color: var(--amber); }
+.menu-card button, .end-card button { width: 100%; text-align: center; margin-top: 8px; }
+
+#mission-list {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0;
+}
+
+#mission-list button {
+  text-align: left;
+}
+
+#mission-list button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+button.locked { opacity: 0.45; }

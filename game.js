@@ -7,16 +7,27 @@
   const ctx = canvas.getContext("2d");
 
   const BUILD = {
-    seat: { name: "Command seat", hp: 640, w: 2, h: 2, color: "#c9843a" },
-    mast: { name: "Power mast", hp: 160, w: 1, h: 1, color: "#b08958" },
-    hall: { name: "Model Hall", hp: 220, w: 2, h: 2, color: "#3aa8b0" },
-    bank: { name: "Cell Bank", hp: 180, w: 1, h: 1, color: "#d2b15a" },
-    yardmetal: { name: "Metal Yard", hp: 180, w: 1, h: 1, color: "#b9a48a" },
-    yard: { name: "Yard", hp: 200, w: 2, h: 2, color: "#8d7a62" },
-    wall: { name: "Wall", hp: 140, w: 1, h: 1, color: "#8b8680" },
-    gate: { name: "Gate", hp: 180, w: 1, h: 1, color: "#d0923e" },
-    turret: { name: "Turret", hp: 120, w: 1, h: 1, color: "#6f7d86" },
+    seat: { name: "Command seat", hp: 640, w: 2, h: 2, color: "#c9843a", cells: 20, metals: 16 },
+    mast: { name: "Power mast", hp: 160, w: 1, h: 1, color: "#b08958", cells: 12, metals: 6 },
+    hall: { name: "Model Hall", hp: 220, w: 2, h: 2, color: "#3aa8b0", cells: 16, metals: 12 },
+    bank: { name: "Cell Bank", hp: 180, w: 1, h: 1, color: "#d2b15a", cells: 8, metals: 8 },
+    yardmetal: { name: "Metal Yard", hp: 180, w: 1, h: 1, color: "#b9a48a", cells: 8, metals: 8 },
+    yard: { name: "Yard", hp: 200, w: 2, h: 2, color: "#8d7a62", cells: 14, metals: 14 },
+    wall: { name: "Wall", hp: 140, w: 1, h: 1, color: "#8b8680", cells: 0, metals: 8 },
+    gate: { name: "Gate", hp: 180, w: 1, h: 1, color: "#d0923e", cells: 10, metals: 12 },
+    turret: { name: "Turret", hp: 120, w: 1, h: 1, color: "#6f7d86", cells: 8, metals: 10 },
   };
+
+  const MISSIONS = [
+    { id: 1, name: "First Seat", brief: "Place the command seat and a power mast. The holdfast lives only while the seat is occupied and powered." },
+    { id: 2, name: "The First Wall", brief: "Raise a short wall and one gate. A gate is a door you control." },
+    { id: 3, name: "Haulers and Repair", brief: "Select the cracked wall and repair it. You mark what matters. The machines do the work." },
+    { id: 4, name: "The First Harvest", brief: "Send haulers to a power-cell cache and a metal scrap. Walls, units, and models all cost stockpile." },
+    { id: 5, name: "The Model Hall", brief: "Raise the Model Hall and train a Sentry model. Models are part of the base." },
+    { id: 6, name: "The Yard", brief: "Bring up production. Train a light UGV and a line vehicle." },
+    { id: 7, name: "Hold the Ridge", brief: "A small assault is coming. Use walls, the gate, harvest, and authorized fire together." },
+    { id: 8, name: "Skirmish", brief: "Endless match versus the computer. Destroy every enemy unit and the enemy seat." },
+  ];
 
   const UNIT = {
     hauler: { name: "Hauler", hp: 70, speed: 2.4, range: 0, dmg: 0, costCells: 10, costMetals: 6 },
@@ -198,7 +209,7 @@
     }
   }
 
-  function newGame() {
+  function blankState(message) {
     nextId = 1;
     state = {
       tiles: makeMap(),
@@ -210,12 +221,33 @@
       cam: { x: 640, y: 80 },
       selected: [],
       buildMode: "",
-      player: { cells: 48, metals: 44, gateOpen: true, fire: true },
+      player: { cells: 48, metals: 44, gateOpen: true, fire: true, sentry: false, harvestedCells: 0, harvestedMetals: 0 },
       enemy: { cells: 28, metals: 22, gateOpen: true, fire: true, think: 0, wave: 0 },
       time: 0,
       over: "",
-      message: "Raise the holdfast. Harvest, hold the gate, then break the enemy seat.",
+      mode: "skirmish",
+      missionId: 0,
+      assaultSpawned: false,
+      trained: { ugv: 0, line: 0 },
+      allowed: ["wall", "turret", "hauler", "ugv", "line", "gatebtn", "fire", "army", "repair", "sentry"],
+      message,
     };
+  }
+
+  function focusOn(tx, ty) {
+    const p = isoToScreen(tx, ty);
+    state.cam.x += 520 - p.x;
+    state.cam.y += 380 - p.y;
+  }
+
+  function newGame() {
+    startSkirmish();
+  }
+
+  function startSkirmish() {
+    blankState("Raise the holdfast. Harvest, hold the gate, then break the enemy seat.");
+    state.mode = "skirmish";
+    state.missionId = 8;
 
     placeFort("player", 3, 23, "north");
     placeFort("enemy", 23, 3, "south");
@@ -230,17 +262,191 @@
     addNode("metals", 28, 20, 40);
 
     const seat = state.buildings.find((b) => b.owner === "player" && b.type === "seat");
-    const p = isoToScreen(seat.tx + 1, seat.ty + 1);
-    state.cam.x += 560 - p.x;
-    state.cam.y += 420 - p.y;
+    focusOn(seat.tx + 1, seat.ty + 1);
     const haulers = state.units.filter((u) => u.type === "hauler");
     haulers.forEach((hauler, index) => {
       const prefer = index % 2 === 0 ? "cells" : "metals";
       const node = nearestNode(hauler, prefer) || nearestNode(hauler);
       if (node) issueHarvest(hauler, node);
     });
-    document.getElementById("end-screen").classList.add("hidden");
+    hideOverlays();
     syncHud();
+  }
+
+  function unlockedMission() {
+    return Number(localStorage.getItem("holdfast-unlocked") || "1");
+  }
+
+  function markMissionDone(id) {
+    const next = Math.max(unlockedMission(), id + 1);
+    localStorage.setItem("holdfast-unlocked", String(next));
+  }
+
+  function hideOverlays() {
+    document.getElementById("menu-screen").classList.add("hidden");
+    document.getElementById("end-screen").classList.add("hidden");
+    document.getElementById("btn-next").classList.add("hidden");
+  }
+
+  function showMenu() {
+    if (!state) blankState("Choose a mission.");
+    state.mode = "menu";
+    state.over = "";
+    document.getElementById("end-screen").classList.add("hidden");
+    document.getElementById("menu-screen").classList.remove("hidden");
+    const list = document.getElementById("mission-list");
+    const unlocked = unlockedMission();
+    list.innerHTML = MISSIONS.map((mission) => {
+      const locked = mission.id > unlocked;
+      return `<button type="button" data-mission="${mission.id}" ${locked ? "disabled" : ""}>${mission.id}. ${mission.name}${locked ? " · locked" : ""}</button>`;
+    }).join("");
+    list.querySelectorAll("[data-mission]").forEach((btn) => {
+      btn.addEventListener("click", () => startMission(Number(btn.getAttribute("data-mission"))));
+    });
+  }
+
+  function placeCore(withHall, withYard, withWalls) {
+    addBuilding("player", "seat", 7, 23);
+    addBuilding("player", "mast", 7, 21);
+    addBuilding("player", "bank", 10, 26);
+    addBuilding("player", "yardmetal", 11, 26);
+    if (withHall) addBuilding("player", "hall", 10, 21);
+    if (withYard) addBuilding("player", "yard", 7, 26);
+    if (withWalls) {
+      for (let i = 0; i < 9; i += 1) {
+        addBuilding("player", "wall", 5 + i, 20);
+        addBuilding("player", "wall", 5 + i, 30);
+        if (i > 0 && i < 8) {
+          addBuilding("player", "wall", 5, 20 + i);
+          addBuilding("player", "wall", 13, 20 + i);
+        }
+      }
+      const north = state.buildings.find((b) => b.tx === 9 && b.ty === 20 && b.type === "wall");
+      if (north) {
+        clearOccupy(north);
+        state.buildings = state.buildings.filter((b) => b.id !== north.id);
+      }
+      addBuilding("player", "gate", 9, 20);
+    }
+    focusOn(9, 25);
+  }
+
+  function startMission(id) {
+    if (id === 8) {
+      startSkirmish();
+      return;
+    }
+    const mission = MISSIONS.find((item) => item.id === id);
+    blankState("Follow the objective.");
+    state.mode = "mission";
+    state.missionId = id;
+    state.player.cells = 60;
+    state.player.metals = 56;
+
+    if (id === 1) {
+      state.allowed = ["seat", "mast"];
+      focusOn(10, 24);
+    } else if (id === 2) {
+      placeCore(false, false, false);
+      state.allowed = ["wall", "gate"];
+    } else if (id === 3) {
+      placeCore(false, false, true);
+      const wall = state.buildings.find((b) => b.owner === "player" && b.type === "wall");
+      if (wall) wall.hp = 40;
+      addUnit("player", "hauler", 9.5, 25.5);
+      state.allowed = ["repair"];
+    } else if (id === 4) {
+      placeCore(false, false, true);
+      addUnit("player", "hauler", 9.4, 25.4);
+      addUnit("player", "hauler", 10.2, 25.6);
+      addNode("cells", 14, 22, 40);
+      addNode("metals", 15, 26, 40);
+      state.allowed = [];
+      state.player.cells = 8;
+      state.player.metals = 8;
+      const harvestHaulers = state.units.filter((u) => u.type === "hauler");
+      harvestHaulers.forEach((hauler, index) => {
+        const prefer = index % 2 === 0 ? "cells" : "metals";
+        const node = nearestNode(hauler, prefer) || nearestNode(hauler);
+        if (node) issueHarvest(hauler, node);
+      });
+    } else if (id === 5) {
+      placeCore(false, false, true);
+      state.allowed = ["hall", "sentry"];
+    } else if (id === 6) {
+      placeCore(true, true, true);
+      state.allowed = ["ugv", "line"];
+    } else if (id === 7) {
+      placeCore(true, true, true);
+      addBuilding("player", "turret", 11, 20);
+      addUnit("player", "hauler", 9.4, 25.4);
+      const ugv = addUnit("player", "ugv", 9.2, 26.2);
+      const line = addUnit("player", "line", 10.2, 26.4);
+      ugv.order = "hold";
+      line.order = "hold";
+      addNode("cells", 14, 22, 40);
+      addNode("metals", 15, 26, 40);
+      const ridgeHaulers = state.units.filter((u) => u.type === "hauler");
+      ridgeHaulers.forEach((hauler, index) => {
+        const prefer = index % 2 === 0 ? "cells" : "metals";
+        const node = nearestNode(hauler, prefer) || nearestNode(hauler);
+        if (node) issueHarvest(hauler, node);
+      });
+      state.allowed = ["wall", "turret", "hauler", "ugv", "line", "gatebtn", "fire", "army", "repair"];
+    }
+
+    hideOverlays();
+    document.getElementById("panel-title").textContent = mission.name;
+    document.getElementById("objective-line").textContent = mission.brief;
+    syncHud();
+  }
+
+  function missionComplete() {
+    const id = state.missionId;
+    if (id === 1) {
+      return state.buildings.some((b) => b.type === "seat") && state.buildings.some((b) => b.type === "mast");
+    }
+    if (id === 2) {
+      return state.buildings.filter((b) => b.type === "wall").length >= 4 && state.buildings.some((b) => b.type === "gate");
+    }
+    if (id === 3) {
+      return state.buildings.filter((b) => b.type === "wall").every((b) => b.hp >= b.maxHp);
+    }
+    if (id === 4) {
+      return state.player.harvestedCells >= 16 && state.player.harvestedMetals >= 16;
+    }
+    if (id === 5) {
+      return state.buildings.some((b) => b.type === "hall") && state.player.sentry;
+    }
+    if (id === 6) {
+      return state.trained.ugv >= 1 && state.trained.line >= 1;
+    }
+    if (id === 7) {
+      return state.assaultSpawned && livingUnits("enemy").length === 0 && state.buildings.some((b) => b.type === "seat");
+    }
+    return false;
+  }
+
+  function spawnAssault() {
+    if (state.assaultSpawned || state.time < 8) return;
+    state.assaultSpawned = true;
+    addUnit("enemy", "ugv", 9.5, 16.5);
+    addUnit("enemy", "line", 11.5, 16.2);
+    addUnit("enemy", "ugv", 13.2, 17.1);
+    const seat = state.buildings.find((b) => b.owner === "player" && b.type === "seat");
+    for (const unit of livingUnits("enemy")) issueAttack(unit, seat);
+    state.message = "Assault on the ridge. Hold the gate and authorize fire.";
+  }
+
+  function checkMission() {
+    if (state.mode !== "mission" || state.over) return;
+    if (state.missionId === 7) spawnAssault();
+    if (!missionComplete()) return;
+    state.over = "win";
+    markMissionDone(state.missionId);
+    const next = MISSIONS.find((item) => item.id === state.missionId + 1);
+    showEnd("Lesson complete", next ? `Next: ${next.name}.` : "Campaign lessons complete.");
+    if (next) document.getElementById("btn-next").classList.remove("hidden");
   }
 
   function buildingAt(tx, ty) {
@@ -427,8 +633,13 @@
       const pos = targetPos(pile);
       if (dist(unit, pos) < 1.9) {
         const bag = ownerState(unit.owner);
-        if (unit.cargoKind === "metals") bag.metals += unit.cargo;
-        else bag.cells += unit.cargo;
+        if (unit.cargoKind === "metals") {
+          bag.metals += unit.cargo;
+          if (unit.owner === "player") bag.harvestedMetals += unit.cargo;
+        } else {
+          bag.cells += unit.cargo;
+          if (unit.owner === "player") bag.harvestedCells += unit.cargo;
+        }
         unit.cargo = 0;
         if (node && node.amount > 0) issueHarvest(unit, node);
         else unit.order = "idle";
@@ -506,7 +717,8 @@
     unit.cooldown = Math.max(0, unit.cooldown - dt);
     let target = unit.targetId ? findTarget(unit.targetId) : null;
     if (target && target.hp <= 0) target = null;
-    const watch = unit.order === "attack" ? 7 : unit.order === "hold" ? 8 : UNIT[unit.type].range + 2.4;
+    const sentryBonus = unit.owner === "player" && state.player.sentry ? 1.2 : 0;
+    const watch = (unit.order === "attack" ? 7 : unit.order === "hold" ? 8 : UNIT[unit.type].range + 2.4) + sentryBonus;
     if (!target && bag.fire) target = nearestEnemy(unit, watch);
     if (target && bag.fire) {
       const pos = targetPos(target);
@@ -543,7 +755,7 @@
       if (!bag.fire || turret.cooldown > 0) continue;
       const from = { ...targetPos(turret), owner: turret.owner, x: targetPos(turret).x, y: targetPos(turret).y };
       let best = null;
-      let bestD = 5.6;
+      let bestD = state.player.sentry && turret.owner === "player" ? 6.6 : 5.6;
       for (const unit of state.units) {
         if (unit.owner === turret.owner) continue;
         const d = dist(from, unit);
@@ -577,36 +789,107 @@
       return false;
     }
     const yard = state.buildings.find((b) => b.owner === owner && b.type === "yard");
-    if (!yard) return false;
+    if (!yard) {
+      if (owner === "player") state.message = "Need a yard before training units.";
+      return false;
+    }
+    const mast = state.buildings.find((b) => b.owner === owner && b.type === "mast");
+    if (!mast) {
+      if (owner === "player") state.message = "Need a power mast before training units.";
+      return false;
+    }
     pay(owner, spec.costCells, spec.costMetals);
     const spawn = nearestWalkable(yard.tx, yard.ty + 2, owner) || { x: yard.tx, y: yard.ty + 2 };
     addUnit(owner, type, spawn.x + 0.5, spawn.y + 0.5);
-    if (owner === "player") state.message = `${spec.name} leaves the yard.`;
+    if (owner === "player") {
+      if (type === "ugv" || type === "line") state.trained[type] += 1;
+      state.message = `${spec.name} leaves the yard.`;
+    }
+    return true;
+  }
+
+  function footprintFree(type, tx, ty) {
+    const spec = BUILD[type];
+    for (let y = ty; y < ty + spec.h; y += 1) {
+      for (let x = tx; x < tx + spec.w; x += 1) {
+        if (!inMap(x, y) || !state.tiles[y][x].walk || buildingAt(x, y)) return false;
+      }
+    }
     return true;
   }
 
   function tryBuild(owner, type, tx, ty) {
-    const cost = type === "wall" ? { cells: 0, metals: 8 } : { cells: 8, metals: 10 };
-    if (!canPay(owner, cost.cells, cost.metals)) {
+    const spec = BUILD[type];
+    if (!spec) return false;
+    if (owner === "player" && state.allowed && !state.allowed.includes(type)) {
+      state.message = "That building is not part of this lesson.";
+      return false;
+    }
+    if (!canPay(owner, spec.cells, spec.metals)) {
       if (owner === "player") state.message = "Not enough stockpile to build that.";
       return false;
     }
-    if (!inMap(tx, ty) || !state.tiles[ty][tx].walk || buildingAt(tx, ty)) {
+    if (!footprintFree(type, tx, ty)) {
       if (owner === "player") state.message = "That ground cannot take a foundation.";
       return false;
     }
     const seat = state.buildings.find((b) => b.owner === owner && b.type === "seat");
-    if (!seat || dist({ x: tx, y: ty }, targetPos(seat)) > 12) {
+    if (type !== "seat" && (!seat || dist({ x: tx, y: ty }, targetPos(seat)) > 12)) {
       if (owner === "player") state.message = "Build closer to your command seat.";
       return false;
     }
-    pay(owner, cost.cells, cost.metals);
+    if (type === "seat" && seat) {
+      if (owner === "player") state.message = "The command seat is already placed.";
+      return false;
+    }
+    pay(owner, spec.cells, spec.metals);
     addBuilding(owner, type, tx, ty);
     if (owner === "player") state.message = `${BUILD[type].name} raised.`;
     return true;
   }
 
+  function tryRepair() {
+    const target = state.selected.map(findTarget).find((item) => item && item.owner === "player" && BUILD[item.type]);
+    if (!target) {
+      state.message = "Select a damaged building to repair.";
+      return false;
+    }
+    if (target.hp >= target.maxHp) {
+      state.message = "That building is already whole.";
+      return false;
+    }
+    if (!canPay("player", 0, 4)) {
+      state.message = "Not enough metals to repair.";
+      return false;
+    }
+    pay("player", 0, 4);
+    target.hp = target.maxHp;
+    state.message = `${BUILD[target.type].name} repaired.`;
+    return true;
+  }
+
+  function trySentry() {
+    const hall = state.buildings.find((b) => b.owner === "player" && b.type === "hall");
+    if (!hall) {
+      state.message = "Raise the Model Hall before training Sentry.";
+      return false;
+    }
+    if (state.player.sentry) {
+      state.message = "Sentry is already trained.";
+      return false;
+    }
+    if (!canPay("player", 12, 0)) {
+      state.message = "Not enough power cells to train Sentry.";
+      return false;
+    }
+    pay("player", 12, 0);
+    state.player.sentry = true;
+    state.message = "Sentry trained. Patrols and targeting are sharper.";
+    return true;
+  }
+
   function enemyThink(dt) {
+    if (state.mode !== "skirmish") return;
     const ai = state.enemy;
     ai.think -= dt;
     if (ai.think > 0) return;
@@ -653,7 +936,15 @@
   }
 
   function checkEnd() {
+    if (state.mode === "menu") return;
     const playerSeat = state.buildings.find((b) => b.owner === "player" && b.type === "seat");
+    if (state.mode === "mission") {
+      if (!playerSeat && state.missionId !== 1) {
+        state.over = "lose";
+        showEnd("Seat lost", "The command seat went dark. The holdfast cannot stand.");
+      }
+      return;
+    }
     const enemySeat = state.buildings.find((b) => b.owner === "enemy" && b.type === "seat");
     const enemyUnits = livingUnits("enemy").length;
     if (!playerSeat) {
@@ -661,6 +952,7 @@
       showEnd("Seat lost", "The command seat went dark. The holdfast cannot stand.");
     } else if (!enemySeat && enemyUnits === 0) {
       state.over = "win";
+      markMissionDone(8);
       showEnd("Holdfast kept", "Every enemy unit and the enemy command seat are gone.");
     } else if (!enemySeat && enemyUnits > 0) {
       state.message = `Enemy seat down. ${enemyUnits} enemy units still remain.`;
@@ -674,7 +966,7 @@
   }
 
   function update(dt) {
-    if (state.over) return;
+    if (!state || state.mode === "menu" || state.over) return;
     state.time += dt;
     panFromKeys(dt);
     for (const unit of state.units) updateUnit(unit, dt);
@@ -686,6 +978,7 @@
     });
     state.nodes = state.nodes.filter((n) => n.amount > 0);
     checkEnd();
+    checkMission();
     syncHud();
   }
 
@@ -738,6 +1031,7 @@
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = "#1a2220";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (!state || state.mode === "menu") return;
 
     for (let y = 0; y < MAP_H; y += 1) {
       for (let x = 0; x < MAP_W; x += 1) {
@@ -866,14 +1160,41 @@
     }
   }
 
+  function actionAllowed(name) {
+    if (!state.allowed) return true;
+    if (state.mode === "skirmish") return true;
+    return state.allowed.includes(name);
+  }
+
   function syncHud() {
+    if (!state || state.mode === "menu") return;
     document.getElementById("stock-cells").textContent = String(Math.floor(state.player.cells));
     document.getElementById("stock-metals").textContent = String(Math.floor(state.player.metals));
-    document.getElementById("stock-grade").textContent = "1 · GPU racks";
+    document.getElementById("stock-grade").textContent = state.player.sentry ? "1 · Sentry live" : "1 · GPU racks";
     document.getElementById("stock-gate").textContent = state.player.gateOpen ? "Open" : "Sealed";
     document.getElementById("btn-gate").textContent = state.player.gateOpen ? "Seal gate" : "Open gate";
     document.getElementById("btn-fire").textContent = state.player.fire ? "Hold fire" : "Authorize fire";
     document.getElementById("status-line").textContent = state.message;
+    document.getElementById("mode-label").textContent = state.mode === "mission"
+      ? `Mission ${state.missionId} · ${MISSIONS[state.missionId - 1].name}`
+      : "Holdfast Wardens · skirmish";
+    if (state.mode === "mission") {
+      document.getElementById("objective-line").textContent = MISSIONS[state.missionId - 1].brief;
+    } else {
+      document.getElementById("panel-title").textContent = "Command seat";
+      document.getElementById("objective-line").textContent = "Destroy every enemy unit and the enemy seat.";
+    }
+    document.querySelectorAll("[data-build]").forEach((btn) => {
+      btn.classList.toggle("hidden", !actionAllowed(btn.getAttribute("data-build")));
+    });
+    document.querySelectorAll("[data-train]").forEach((btn) => {
+      btn.classList.toggle("hidden", !actionAllowed(btn.getAttribute("data-train")));
+    });
+    document.getElementById("btn-repair").classList.toggle("hidden", !actionAllowed("repair"));
+    document.getElementById("btn-sentry").classList.toggle("hidden", !actionAllowed("sentry"));
+    document.getElementById("btn-gate").classList.toggle("hidden", state.mode === "mission" && !actionAllowed("gatebtn") && state.missionId < 2);
+    document.getElementById("btn-fire").classList.toggle("hidden", state.mode === "mission" && state.missionId < 7);
+    document.getElementById("btn-army").classList.toggle("hidden", state.mode === "mission" && state.missionId < 7);
     const sel = state.selected.map(findTarget).filter(Boolean);
     const box = document.getElementById("selection");
     if (!sel.length) {
@@ -905,6 +1226,18 @@
       }
     }
     if (bestUnit) return { unit: bestUnit };
+    let bestBuilding = null;
+    let bestPx = 26;
+    for (const building of state.buildings) {
+      const spec = BUILD[building.type];
+      const p = isoToScreen(building.tx + spec.w / 2, building.ty + spec.h / 2);
+      const d = Math.hypot(sx - p.x, sy - (p.y - 8));
+      if (d < bestPx) {
+        bestBuilding = building;
+        bestPx = d;
+      }
+    }
+    if (bestBuilding) return { building: bestBuilding };
     const building = buildingAt(tx, ty);
     if (building) return { building };
     const node = state.nodes.find((n) => n.tx === tx && n.ty === ty);
@@ -913,7 +1246,7 @@
   }
 
   function onClick(ev) {
-    if (state.over) return;
+    if (!state || state.mode === "menu" || state.over) return;
     const rect = canvas.getBoundingClientRect();
     const sx = ev.clientX - rect.left;
     const sy = ev.clientY - rect.top;
@@ -995,6 +1328,7 @@
     canvas.addEventListener("click", onClick);
     canvas.addEventListener("contextmenu", (e) => {
       e.preventDefault();
+      if (!state || state.mode === "menu" || state.over) return;
       const rect = canvas.getBoundingClientRect();
       const hit = pick(e.clientX - rect.left, e.clientY - rect.top);
       const selectedUnits = state.selected.map(findTarget).filter((t) => t && t.x != null && t.owner === "player");
@@ -1027,21 +1361,38 @@
       state.selected = livingUnits("player").filter((u) => u.type !== "hauler").map((u) => u.id);
       state.message = "Army selected. Click ground to move, or an enemy to attack.";
     });
-    document.getElementById("btn-restart").addEventListener("click", newGame);
+    document.getElementById("btn-repair").addEventListener("click", tryRepair);
+    document.getElementById("btn-sentry").addEventListener("click", trySentry);
+    document.getElementById("btn-menu").addEventListener("click", showMenu);
+    document.getElementById("btn-end-menu").addEventListener("click", showMenu);
+    document.getElementById("btn-restart").addEventListener("click", () => {
+      if (state.mode === "mission") startMission(state.missionId);
+      else startSkirmish();
+    });
+    document.getElementById("btn-next").addEventListener("click", () => {
+      startMission(state.missionId + 1);
+    });
   }
 
   window.HOLDFAST = {
     getState: () => state,
     newGame,
+    startMission,
+    startSkirmish,
+    showMenu,
     tryTrain,
     tryBuild,
+    tryRepair,
+    trySentry,
     issueHarvest,
     issueAttack,
     livingUnits,
+    missionComplete,
   };
 
   resize();
   bind();
-  newGame();
+  blankState("Choose a mission.");
+  showMenu();
   requestAnimationFrame(loop);
 })();

@@ -1,8 +1,8 @@
-# HOLDFAST — first playable slice
+# HOLDFAST
 
-A browser real-time strategy slice set in 2060. You hold a **Holdfast Wardens** seat: thick walls, a heavy gate, harvest, and a few machines. A computer opponent holds the other seat.
+A browser real-time strategy game set in 2060. You hold a **Holdfast Wardens** seat: thick walls, a heavy gate, harvest, and a few machines.
 
-This is the first slice only. Deepcut, Signal Compact, tunnels, team convoys, and four-player matches are not in this build.
+Campaign missions teach building first. Skirmish unlocks after Hold the Ridge. Deepcut, Signal Compact, tunnels, team convoys, and four-player matches are not in this build.
 
 ## Play locally
 
@@ -13,6 +13,17 @@ python3 -m http.server 8000 --bind 127.0.0.1
 Open [http://127.0.0.1:8000](http://127.0.0.1:8000).
 
 ## How to play
+
+Start from the mission menu. Missions unlock in order:
+
+1. First Seat
+2. The First Wall
+3. Haulers and Repair
+4. The First Harvest
+5. The Model Hall
+6. The Yard
+7. Hold the Ridge
+8. Skirmish
 
 - **Select** a unit or building with left click. Use **Select army** to order every fighting unit at once.
 - **Move / attack**: select a fighting unit, then left-click ground or an enemy.
