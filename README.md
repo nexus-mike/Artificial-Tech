@@ -2,7 +2,7 @@
 
 A browser real-time strategy game set in 2060. You hold a **Holdfast Wardens** seat: thick walls, a heavy gate, harvest, and a few machines.
 
-Campaign missions teach building first. Skirmish unlocks after Hold the Ridge. Skirmish supports Holdfast Wardens, Deepcut, and Signal Compact, 2 to 4 seats, free-for-all or 2v2, model cores, and tech grades 1 to 3. The fourth harvest-and-convoy faction is still later.
+Campaign missions teach building first. Skirmish unlocks after Hold the Ridge. Skirmish supports Holdfast Wardens, Deepcut, and Signal Compact, 2 to 4 seats, free-for-all or 2v2, model cores, and tech grades 1 to 3. Extra seats can be computer or local human commanders. Switch human seats with the command buttons or keys 1 to 4. The fourth harvest-and-convoy faction is still later.
 
 ## Play locally
 

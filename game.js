@@ -271,6 +271,10 @@
       faction: "wardens",
       drill: null,
       convoy: null,
+      humans: ["player"],
+      control: "player",
+      seatOrder: ["player"],
+      shareFiber: false,
       time: 0,
       over: "",
       mode: "skirmish",
@@ -303,6 +307,10 @@
     const seats = Number(setup.seats || 2);
     state.teams = setup.teams === "2v2" && seats === 4;
     state.seats = [];
+    state.humans = ["player"];
+    state.control = "player";
+    state.seatOrder = [];
+    const humanFlags = [true, setup.seat2 === "human", setup.seat3 === "human", setup.seat4 === "human"];
     const spots = [
       ["player", 3, 34, "north"],
       ["enemy", 35, 3, "south"],
@@ -311,9 +319,12 @@
     ];
     for (let i = 0; i < seats; i += 1) {
       const [owner, ox, oy, gate] = spots[i];
+      state.seatOrder.push(owner);
       if (owner !== "player") state.seats.push(owner);
+      if (humanFlags[i] && owner !== "player") state.humans.push(owner);
       const bag = ownerState(owner);
       bag.faction = owner === "player" ? state.faction : (i === 2 ? "deepcut" : i === 3 ? "signal" : "wardens");
+      bag.sentry = false;
       placeFort(owner, ox, oy, gate);
       if (bag.faction === "signal") {
         addBuilding(owner, "datacenter", ox + 5, oy + 4);
@@ -375,7 +386,7 @@
       btn.addEventListener("click", () => startMission(Number(btn.getAttribute("data-mission"))));
     });
     const setup = document.getElementById("skirmish-setup");
-    if (setup) setup.classList.add("hidden");
+    if (setup) setup.classList.toggle("hidden", unlocked < 8);
   }
 
   function showSkirmishSetup() {
@@ -605,6 +616,14 @@
     return null;
   }
 
+  function cmd() {
+    return (state && state.control) || "player";
+  }
+
+  function isHuman(owner) {
+    return (state.humans || ["player"]).includes(owner);
+  }
+
   function ownerState(owner) {
     if (owner === "player") return state.player;
     if (!state.bags) state.bags = {};
@@ -805,7 +824,7 @@
     unit.cooldown = Math.max(0, unit.cooldown - dt);
     let target = unit.targetId ? findTarget(unit.targetId) : null;
     if (target && target.hp <= 0) target = null;
-    const sentryBonus = unit.owner === "player" && state.player.sentry ? 1.2 : 0;
+    const sentryBonus = ownerState(unit.owner).sentry ? 1.2 : 0;
     const watch = (unit.order === "attack" ? 7 : unit.order === "hold" ? 8 : UNIT[unit.type].range + 2.4) + sentryBonus;
     if (!target && bag.fire) target = nearestEnemy(unit, watch);
     if (target && bag.fire) {
@@ -843,7 +862,7 @@
       if (!bag.fire || turret.cooldown > 0) continue;
       const from = { ...targetPos(turret), owner: turret.owner, x: targetPos(turret).x, y: targetPos(turret).y };
       let best = null;
-      let bestD = state.player.sentry && turret.owner === "player" ? 6.6 : 5.6;
+      let bestD = ownerState(turret.owner).sentry ? 6.6 : 5.6;
       for (const unit of state.units) {
         if (!isHostile(turret.owner, unit.owner)) continue;
         const d = dist(from, unit);
@@ -872,11 +891,22 @@
   }
 
   function techGrade(owner) {
-    const has = (type) => state.buildings.some((b) => b.owner === owner && b.type === type);
-    if (has("fiber") && has("datacenter")) return 3;
-    if (has("datacenter")) return 2;
-    if (has("hall")) return 1;
-    return 0;
+    const has = (who, type) => state.buildings.some((b) => b.owner === who && b.type === type);
+    let grade = 0;
+    if (has(owner, "fiber") && has(owner, "datacenter")) grade = 3;
+    else if (has(owner, "datacenter")) grade = 2;
+    else if (has(owner, "hall")) grade = 1;
+    if (state.shareFiber && state.teams) {
+      const partner = owner === "player" ? "ally" : owner === "ally" ? "player" : null;
+      if (partner) {
+        let other = 0;
+        if (has(partner, "fiber") && has(partner, "datacenter")) other = 3;
+        else if (has(partner, "datacenter")) other = 2;
+        else if (has(partner, "hall")) other = 1;
+        grade = Math.max(grade, other);
+      }
+    }
+    return grade;
   }
 
   function gradeBonus(owner) {
@@ -886,24 +916,24 @@
   function tryTrain(owner, type) {
     const spec = UNIT[type];
     if (!canPay(owner, spec.costCells, spec.costMetals)) {
-      if (owner === "player") state.message = "Not enough stockpile to train that unit.";
+      if (isHuman(owner)) state.message = "Not enough stockpile to train that unit.";
       return false;
     }
     const yard = state.buildings.find((b) => b.owner === owner && b.type === "yard");
     if (!yard) {
-      if (owner === "player") state.message = "Need a yard before training units.";
+      if (isHuman(owner)) state.message = "Need a yard before training units.";
       return false;
     }
     const mast = state.buildings.find((b) => b.owner === owner && b.type === "mast");
     if (!mast) {
-      if (owner === "player") state.message = "Need a power mast before training units.";
+      if (isHuman(owner)) state.message = "Need a power mast before training units.";
       return false;
     }
     pay(owner, spec.costCells, spec.costMetals);
     const spawn = nearestWalkable(yard.tx, yard.ty + 2, owner) || { x: yard.tx, y: yard.ty + 2 };
     addUnit(owner, type, spawn.x + 0.5, spawn.y + 0.5);
-    if (owner === "player") {
-      if (type === "ugv" || type === "line") state.trained[type] += 1;
+    if (isHuman(owner)) {
+      if (owner === "player" && (type === "ugv" || type === "line")) state.trained[type] += 1;
       state.message = `${spec.name} leaves the yard.`;
     }
     return true;
@@ -922,43 +952,43 @@
   function tryBuild(owner, type, tx, ty) {
     const spec = BUILD[type];
     if (!spec) return false;
-    if (owner === "player" && state.mode !== "skirmish" && state.allowed && !state.allowed.includes(type)) {
+    if (isHuman(owner) && state.mode !== "skirmish" && state.allowed && !state.allowed.includes(type)) {
       state.message = "That building is not part of this lesson.";
       return false;
     }
     if (type === "datacenter" && !state.buildings.some((b) => b.owner === owner && b.type === "hall")) {
-      if (owner === "player") state.message = "Raise the Model Hall before a datacenter.";
+      if (isHuman(owner)) state.message = "Raise the Model Hall before a datacenter.";
       return false;
     }
     if (type === "fiber" && !state.buildings.some((b) => b.owner === owner && b.type === "datacenter")) {
-      if (owner === "player") state.message = "Raise a datacenter before fiber.";
+      if (isHuman(owner)) state.message = "Raise a datacenter before fiber.";
       return false;
     }
     if (!canPay(owner, spec.cells, spec.metals, spec.cores || 0)) {
-      if (owner === "player") state.message = "Not enough stockpile to build that.";
+      if (isHuman(owner)) state.message = "Not enough stockpile to build that.";
       return false;
     }
     if (!footprintFree(type, tx, ty)) {
-      if (owner === "player") state.message = "That ground cannot take a foundation.";
+      if (isHuman(owner)) state.message = "That ground cannot take a foundation.";
       return false;
     }
     const seat = state.buildings.find((b) => b.owner === owner && b.type === "seat");
     if (type !== "seat" && (!seat || dist({ x: tx, y: ty }, targetPos(seat)) > 12)) {
-      if (owner === "player") state.message = "Build closer to your command seat.";
+      if (isHuman(owner)) state.message = "Build closer to your command seat.";
       return false;
     }
     if (type === "seat" && seat) {
-      if (owner === "player") state.message = "The command seat is already placed.";
+      if (isHuman(owner)) state.message = "The command seat is already placed.";
       return false;
     }
     pay(owner, spec.cells, spec.metals, spec.cores || 0);
     addBuilding(owner, type, tx, ty);
-    if (owner === "player") state.message = `${BUILD[type].name} raised.`;
+    if (isHuman(owner)) state.message = `${BUILD[type].name} raised.`;
     return true;
   }
 
   function tryRepair() {
-    const target = state.selected.map(findTarget).find((item) => item && item.owner === "player" && BUILD[item.type]);
+    const target = state.selected.map(findTarget).find((item) => item && item.owner === cmd() && BUILD[item.type]);
     if (!target) {
       state.message = "Select a damaged building to repair.";
       return false;
@@ -967,32 +997,33 @@
       state.message = "That building is already whole.";
       return false;
     }
-    if (!canPay("player", 0, 4)) {
+    if (!canPay(cmd(), 0, 4)) {
       state.message = "Not enough metals to repair.";
       return false;
     }
-    pay("player", 0, 4);
+    pay(cmd(), 0, 4);
     target.hp = target.maxHp;
     state.message = `${BUILD[target.type].name} repaired.`;
     return true;
   }
 
   function trySentry() {
-    const hall = state.buildings.find((b) => b.owner === "player" && b.type === "hall");
+    const hall = state.buildings.find((b) => b.owner === cmd() && b.type === "hall");
     if (!hall) {
       state.message = "Raise the Model Hall before training Sentry.";
       return false;
     }
-    if (state.player.sentry) {
+    const bag = ownerState(cmd());
+    if (bag.sentry) {
       state.message = "Sentry is already trained.";
       return false;
     }
-    if (!canPay("player", 12, 0)) {
+    if (!canPay(cmd(), 12, 0)) {
       state.message = "Not enough power cells to train Sentry.";
       return false;
     }
-    pay("player", 12, 0);
-    state.player.sentry = true;
+    pay(cmd(), 12, 0);
+    bag.sentry = true;
     state.message = "Sentry trained. Patrols and targeting are sharper.";
     return true;
   }
@@ -1000,7 +1031,7 @@
   function enemyThink(dt) {
     if (state.mode !== "skirmish") return;
     for (const owner of [...(state.seats || ["enemy"])]) {
-      thinkSeat(owner, dt);
+      if (!isHuman(owner)) thinkSeat(owner, dt);
     }
     updateConvoy(dt);
     updateDrill(dt);
@@ -1090,8 +1121,17 @@
     state.drill = null;
   }
 
+  function switchSeat(owner) {
+    if (!isHuman(owner)) return;
+    state.control = owner;
+    state.selected = [];
+    const seat = state.buildings.find((b) => b.owner === owner && b.type === "seat");
+    if (seat) focusOn(seat.tx + 1, seat.ty + 1);
+    state.message = `Now commanding ${owner}.`;
+  }
+
   function tryDrill() {
-    if (state.faction !== "deepcut") {
+    if ((ownerState(cmd()).faction || state.faction) !== "deepcut") {
       state.message = "Only Deepcut can drill mountain tunnels.";
       return false;
     }
@@ -1107,17 +1147,19 @@
 
   function checkEnd() {
     if (state.mode === "menu") return;
-    const playerSeat = state.buildings.find((b) => b.owner === "player" && b.type === "seat");
+    const livingHumans = (state.humans || ["player"]).filter((owner) => state.buildings.some((b) => b.owner === owner && b.type === "seat"));
     if (state.mode === "mission") {
-      if (!playerSeat && state.missionId !== 1) {
+      if (!livingHumans.length && state.missionId !== 1) {
         state.over = "lose";
         showEnd("Seat lost", "The command seat went dark. The holdfast cannot stand.");
       }
       return;
     }
-    const enemySeats = state.buildings.filter((b) => b.type === "seat" && isHostile("player", b.owner));
-    const enemyUnits = state.units.filter((u) => isHostile("player", u.owner)).length;
-    if (!playerSeat) {
+    if (!livingHumans.includes(state.control) && livingHumans.length) switchSeat(livingHumans[0]);
+    const view = livingHumans[0] || "player";
+    const enemySeats = state.buildings.filter((b) => b.type === "seat" && isHostile(view, b.owner));
+    const enemyUnits = state.units.filter((u) => isHostile(view, u.owner)).length;
+    if (!livingHumans.length) {
       state.over = "lose";
       showEnd("Seat lost", "The command seat went dark. The holdfast cannot stand.");
     } else if (enemySeats.length === 0 && enemyUnits === 0) {
@@ -1238,7 +1280,7 @@
     for (const shot of state.shots) {
       const a = isoToScreen(shot.x1, shot.y1);
       const b = isoToScreen(shot.x2, shot.y2);
-      ctx.strokeStyle = shot.owner === "player" ? "#9be7ea" : "#e07a6a";
+      ctx.strokeStyle = !isHostile(cmd(), shot.owner) ? "#9be7ea" : "#e07a6a";
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
       ctx.lineTo(b.x, b.y);
@@ -1270,7 +1312,7 @@
       height = 26;
       top = "#7fe0e4";
     }
-    if (isHostile("player", b.owner)) {
+    if (isHostile(cmd(), b.owner)) {
       color = shade(color, -18);
       top = "#c9b0a8";
     } else if (b.owner === "ally") {
@@ -1310,7 +1352,7 @@
   function drawUnit(u) {
     const p = isoToScreen(u.x, u.y);
     const selected = state.selected.includes(u.id);
-    const friendly = !isHostile("player", u.owner);
+    const friendly = !isHostile(cmd(), u.owner);
     ctx.fillStyle = friendly ? "#d7c4a3" : "#c46a5c";
     if (u.type === "hauler") ctx.fillStyle = friendly ? "#c2b08a" : "#b56a60";
     if (u.type === "line") ctx.fillStyle = friendly ? "#8f9aa0" : "#a85a52";
@@ -1342,15 +1384,16 @@
 
   function syncHud() {
     if (!state || state.mode === "menu") return;
-    document.getElementById("stock-cells").textContent = String(Math.floor(state.player.cells));
-    document.getElementById("stock-metals").textContent = String(Math.floor(state.player.metals));
-    document.getElementById("stock-cores").textContent = String(Math.floor(state.player.cores || 0));
-    const grade = techGrade("player");
+    const bag = ownerState(cmd());
+    document.getElementById("stock-cells").textContent = String(Math.floor(bag.cells));
+    document.getElementById("stock-metals").textContent = String(Math.floor(bag.metals));
+    document.getElementById("stock-cores").textContent = String(Math.floor(bag.cores || 0));
+    const grade = techGrade(cmd());
     const gradeName = grade >= 3 ? "Fiber spine" : grade === 2 ? "Datacenter" : "GPU racks";
     document.getElementById("stock-grade").textContent = `${Math.max(1, grade)} · ${gradeName}`;
-    document.getElementById("stock-gate").textContent = state.player.gateOpen ? "Open" : "Sealed";
-    document.getElementById("btn-gate").textContent = state.player.gateOpen ? "Seal gate" : "Open gate";
-    document.getElementById("btn-fire").textContent = state.player.fire ? "Hold fire" : "Authorize fire";
+    document.getElementById("stock-gate").textContent = bag.gateOpen ? "Open" : "Sealed";
+    document.getElementById("btn-gate").textContent = bag.gateOpen ? "Seal gate" : "Open gate";
+    document.getElementById("btn-fire").textContent = bag.fire ? "Hold fire" : "Authorize fire";
     document.getElementById("status-line").textContent = state.message;
     document.getElementById("mode-label").textContent = state.mode === "mission"
       ? `Mission ${state.missionId} · ${MISSIONS[state.missionId - 1].name}`
@@ -1369,7 +1412,15 @@
     });
     document.getElementById("btn-repair").classList.toggle("hidden", !actionAllowed("repair"));
     document.getElementById("btn-sentry").classList.toggle("hidden", !actionAllowed("sentry"));
-    document.getElementById("btn-drill").classList.toggle("hidden", state.mode !== "skirmish" || state.faction !== "deepcut");
+    document.getElementById("btn-drill").classList.toggle("hidden", state.mode !== "skirmish" || (ownerState(cmd()).faction || state.faction) !== "deepcut");
+    ["btn-seat1", "btn-seat2", "btn-seat3", "btn-seat4"].forEach((id, index) => {
+      const owner = (state.seatOrder || ["player"])[index];
+      const btn = document.getElementById(id);
+      btn.classList.toggle("hidden", state.mode !== "skirmish" || !owner || !isHuman(owner));
+      btn.textContent = owner === state.control ? `Commanding seat ${index + 1}` : `Command seat ${index + 1}`;
+    });
+    document.getElementById("btn-fiber-share").classList.toggle("hidden", state.mode !== "skirmish" || !state.teams);
+    document.getElementById("btn-fiber-share").textContent = state.shareFiber ? "Fiber shared" : "Share fiber";
     document.getElementById("btn-gate").classList.toggle("hidden", state.mode === "mission" && !actionAllowed("gatebtn") && state.missionId < 2);
     document.getElementById("btn-fire").classList.toggle("hidden", state.mode === "mission" && state.missionId < 7);
     document.getElementById("btn-army").classList.toggle("hidden", state.mode === "mission" && state.missionId < 7);
@@ -1381,7 +1432,7 @@
     }
     box.innerHTML = sel.map((item) => {
       const name = item.type && UNIT[item.type] ? UNIT[item.type].name : BUILD[item.type].name;
-      return `<div>${name} · ${Math.ceil(item.hp)} hp</div>`;
+      return `<div>${name} · ${item.owner} · ${Math.ceil(item.hp)} hp</div>`;
     }).join("");
   }
 
@@ -1431,25 +1482,26 @@
     const hit = pick(sx, sy);
 
     if (state.buildMode && hit.tx != null) {
-      tryBuild("player", state.buildMode, hit.tx, hit.ty);
+      tryBuild(cmd(), state.buildMode, hit.tx, hit.ty);
       state.buildMode = "";
       return;
     }
 
-    if (hit.building && hit.building.owner === "player" && hit.building.type === "gate") {
-      state.player.gateOpen = !state.player.gateOpen;
-      state.message = state.player.gateOpen ? "Gate open." : "Gate sealed.";
+    if (hit.building && hit.building.owner === cmd() && hit.building.type === "gate") {
+      const bag = ownerState(cmd());
+      bag.gateOpen = !bag.gateOpen;
+      state.message = bag.gateOpen ? "Gate open." : "Gate sealed.";
       state.selected = [hit.building.id];
       return;
     }
 
-    const selectedUnits = state.selected.map(findTarget).filter((t) => t && t.x != null && t.owner === "player");
+    const selectedUnits = state.selected.map(findTarget).filter((t) => t && t.x != null && t.owner === cmd());
 
-    if (hit.unit && hit.unit.owner === "player") {
+    if (hit.unit && hit.unit.owner === cmd()) {
       state.selected = [hit.unit.id];
       return;
     }
-    if (hit.building && hit.building.owner === "player") {
+    if (hit.building && hit.building.owner === cmd()) {
       state.selected = [hit.building.id];
       return;
     }
@@ -1458,7 +1510,7 @@
       state.message = "Haulers rolling to harvest.";
       return;
     }
-    if ((hit.unit && isHostile("player", hit.unit.owner)) || (hit.building && isHostile("player", hit.building.owner))) {
+    if ((hit.unit && isHostile(cmd(), hit.unit.owner)) || (hit.building && isHostile(cmd(), hit.building.owner))) {
       const target = hit.unit || hit.building;
       for (const unit of selectedUnits) issueAttack(unit, target);
       return;
@@ -1483,6 +1535,10 @@
     window.addEventListener("keydown", (e) => {
       keys.add(e.key.toLowerCase());
       if (e.key.toLowerCase() === "h") state.message = "Click a cache or scrap pile to harvest.";
+      if (["1", "2", "3", "4"].includes(e.key) && state.mode === "skirmish") {
+        const owner = (state.seatOrder || [])[Number(e.key) - 1];
+        if (owner) switchSeat(owner);
+      }
     });
     window.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
     canvas.addEventListener("mousedown", (e) => {
@@ -1509,10 +1565,10 @@
       if (!state || state.mode === "menu" || state.over) return;
       const rect = canvas.getBoundingClientRect();
       const hit = pick(e.clientX - rect.left, e.clientY - rect.top);
-      const selectedUnits = state.selected.map(findTarget).filter((t) => t && t.x != null && t.owner === "player");
+      const selectedUnits = state.selected.map(findTarget).filter((t) => t && t.x != null && t.owner === cmd());
       if (hit.node) {
         for (const unit of selectedUnits.filter((u) => u.type === "hauler")) issueHarvest(unit, hit.node);
-      } else if ((hit.unit && isHostile("player", hit.unit.owner)) || (hit.building && isHostile("player", hit.building.owner))) {
+      } else if ((hit.unit && isHostile(cmd(), hit.unit.owner)) || (hit.building && isHostile(cmd(), hit.building.owner))) {
         for (const unit of selectedUnits) issueAttack(unit, hit.unit || hit.building);
       } else if (hit.iso) {
         for (const unit of selectedUnits) issueMove(unit, hit.iso.x, hit.iso.y);
@@ -1525,27 +1581,42 @@
       });
     });
     document.querySelectorAll("[data-train]").forEach((btn) => {
-      btn.addEventListener("click", () => tryTrain("player", btn.getAttribute("data-train")));
+      btn.addEventListener("click", () => tryTrain(cmd(), btn.getAttribute("data-train")));
     });
     document.getElementById("btn-gate").addEventListener("click", () => {
-      state.player.gateOpen = !state.player.gateOpen;
-      state.message = state.player.gateOpen ? "Gate open." : "Gate sealed.";
+      const bag = ownerState(cmd());
+      bag.gateOpen = !bag.gateOpen;
+      state.message = bag.gateOpen ? "Gate open." : "Gate sealed.";
     });
     document.getElementById("btn-fire").addEventListener("click", () => {
-      state.player.fire = !state.player.fire;
-      state.message = state.player.fire ? "Fire authorized." : "Fire held.";
+      const bag = ownerState(cmd());
+      bag.fire = !bag.fire;
+      state.message = bag.fire ? "Fire authorized." : "Fire held.";
     });
     document.getElementById("btn-army").addEventListener("click", () => {
-      state.selected = livingUnits("player").filter((u) => u.type !== "hauler").map((u) => u.id);
+      state.selected = livingUnits(cmd()).filter((u) => u.type !== "hauler").map((u) => u.id);
       state.message = "Army selected. Click ground to move, or an enemy to attack.";
     });
     document.getElementById("btn-repair").addEventListener("click", tryRepair);
     document.getElementById("btn-drill").addEventListener("click", tryDrill);
+    ["btn-seat1", "btn-seat2", "btn-seat3", "btn-seat4"].forEach((id, index) => {
+      document.getElementById(id).addEventListener("click", () => {
+        const owner = (state.seatOrder || [])[index];
+        if (owner) switchSeat(owner);
+      });
+    });
+    document.getElementById("btn-fiber-share").addEventListener("click", () => {
+      state.shareFiber = !state.shareFiber;
+      state.message = state.shareFiber ? "Allied fiber shared." : "Fiber kept private.";
+    });
     document.getElementById("btn-start-skirmish").addEventListener("click", () => {
       startSkirmish({
         faction: document.getElementById("setup-faction").value,
         seats: document.getElementById("setup-seats").value,
         teams: document.getElementById("setup-teams").value,
+        seat2: document.getElementById("setup-seat2").value,
+        seat3: document.getElementById("setup-seat3").value,
+        seat4: document.getElementById("setup-seat4").value,
       });
     });
     document.getElementById("btn-sentry").addEventListener("click", trySentry);
@@ -1566,6 +1637,7 @@
     startMission,
     startSkirmish,
     tryDrill,
+    switchSeat,
     showMenu,
     tryTrain,
     tryBuild,
